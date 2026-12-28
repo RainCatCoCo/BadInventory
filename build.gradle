@@ -1,0 +1,16 @@
+plugins {
+    id 'fabric-loom' version '1.8.13' apply false
+    id 'net.neoforged.moddev' version '2.0.115' apply false
+}
+
+// Every module writes its final jar and sources jar directly into the versioned archive under
+// libs/ (ADR-0056): libs/<loader>/<loader-version>/<version>/ or
+// libs/common/<minecraft-version>/<version>/. Nothing is copied from <module>/build/libs
+// anymore, so a normal `gradle build` is enough.
+//
+// archiveRelease is kept only as a compatibility alias for existing commands/scripts.
+tasks.register('archiveRelease') {
+    group = 'release'
+    description = 'Deprecated alias: build already writes the jars directly into libs/ (ADR-0056).'
+    dependsOn ':common:build', ':fabric:build', ':neoforge:build'
+}

@@ -1,0 +1,260 @@
+# 库存合并 API 使用说明
+
+适用于 Bad Inventory `0.1.0beta`。
+
+公共 API 包：`dev.raincatcoco.badinventory.api`（common 模块）。注册表是进程内静态的；模组加载时注册，卸载/重载时关闭返回的 `Registration`。
+
+## 两种模式
+
+| 模式 | 接口 | 适用对象 | 需要实现 |
+|---|---|---|---|
+| 本地 LOCAL | `LocalInventorySource` | 物品仍存在于某个真实容器/背包中（精妙背包模型） | 基础契约 + `borrowable` / `flush` / `swapBorrowed`（后三者有默认实现，按需覆盖） |
+| 远程 REMOTE | `RemoteInventorySource` | 只有库存视图，真正取用要另外结算/扣费（ME 网络模型） | 基础契约 + `remoteHand` / `settleHand`（均有默认空实现，按需覆盖） |
+
+基础契约 `InventoryMergeSource`：
+
+```java
+default String id() { return getClass().getName(); } // 稳定 id，配置键；同类型内唯一
+InventoryMergeMode mode();                   // LocalInventorySource=LOCAL / RemoteInventorySource=REMOTE
+boolean applies(Inventory inventory);        // 当前是否适用，需便宜、可缓存
+List<ItemStack> stacks(Inventory inventory); // 计入合并数量的库存视图，只读
+default void forgetPlayer(Player player) {}  // 登出清理
+default boolean applies(Inventory inventory, InventoryMergeTarget target) { return false; }
+default List<ItemStack> stacks(Inventory inventory, InventoryMergeTarget target) { return List.of(); }
+```
+
+带 `InventoryMergeTarget` 的两个重载是**指定来源目标**的扩展点；默认不支持目标，不会回退到
+无目标的整源结果。写法见下文“来源目标与定向操作”。
+
+本地源额外方法：
+
+```java
+default List<ItemStack> borrowable(Inventory inventory) { return stacks(inventory); }
+default List<ItemStack> borrowable(Inventory inventory, InventoryMergeTarget target) { return stacks(inventory, target); }
+default void flush(Inventory inventory) {} // 把活栈的原位消耗/耐久写回存储
+default void flush(Inventory inventory, InventoryMergeTarget target) {}
+default boolean swapBorrowed(Inventory inventory, ItemStack borrowed, ItemStack replacement) { return false; }
+default boolean swapBorrowed(Inventory inventory, InventoryMergeTarget target, ItemStack borrowed, ItemStack replacement) { return false; }
+```
+
+远程源额外方法：
+
+```java
+default ItemStack remoteHand(Player player, ItemStack reference) { return ItemStack.EMPTY; }
+default ItemStack remoteHand(Player player, ItemStack reference, InventoryMergeTarget target) { return ItemStack.EMPTY; }
+default void settleHand(Player player, ItemStack reference) {}
+default void settleHand(Player player, ItemStack reference, InventoryMergeTarget target) {}
+```
+
+`remoteHand` 返回的令牌必须是存储自己持有、可原位消耗的对象；`settleHand` 每 server tick 调用，负责确认消耗、抽取/扣费并补发。只选不用不扣费（具体规则由实现负责，可参考 `MeStorage`/`RemoteHand`）。
+
+## 注册与注销
+
+```java
+public final class MyAddon {
+    private static InventoryMergeApi.Registration handle;
+
+    static void init() {
+        // 非内置来源只能使用 priority >= 1；默认不传就是 1。
+        handle = InventoryMergeApi.registerLocal(new MyLocalBackpackSource(), 1);
+        // 或 InventoryMergeApi.registerRemote(new MyRemoteTerminalSource(), 2);
+        // 或 InventoryMergeApi.register(source, priority) 由 source.mode() 决定
+    }
+
+    static void shutdown() {
+        if (handle != null) {
+            handle.close(); // 幂等；isActive() 可查询是否仍生效
+            handle = null;
+        }
+    }
+}
+```
+
+`id()` 默认是实现的类名，建议覆盖为稳定的带命名空间字符串（例如 `mymod:backpack`）。同一个源实例不能重复注册，同一模式内相同 id 也不能重复。`InventoryMergeApi.unregister(source)` 可按对象身份移除。`Registration` 提供 `mode()`、`source()`、`id()`、`priority()`、`isActive()` 与 `close()`。
+
+## 优先级
+
+固定层级顺序：**原版物品栏 > 本地源 > 远程源**。配置不能改变层级顺序：
+
+- 原版 36 格中有匹配物品时永远先使用原版；
+- 原版没有时才按优先级依次询问本地源，第一个能借出匹配活栈的源胜出；
+- 所有本地源都没有时，才按优先级依次询问远程源，取第一个非空手牌令牌。
+
+同一模式内，`priority` 越小越高；数值相同的来源按注册顺序。因此配置可以把后注册的第三方本地源排到先注册的第三方本地源前面，但无法让它越过原版物品栏，也无法让远程源越过任何本地源。
+
+- **精妙背包**：保留 id `sophisticatedbackpacks`（常量 `InventoryMergeApi.BUILTIN_SOPHISTICATED_BACKPACKS_ID`），优先级固定为 **0**。
+- **ME 网络**：保留 id `me`（常量 `InventoryMergeApi.BUILTIN_ME_ID`），优先级固定为 **0**。
+- **其他来源**：只能使用 **1、2、3…**；`registerLocal/registerRemote/register` 的默认优先级为 1，显式传 ≤0 会抛 `IllegalArgumentException`。给两个保留 id 传非 0 优先级同样会被拒绝。
+
+### 配置文件
+
+路径：`<config dir>/badinventory-merge.json`（通常为 `.minecraft/config/badinventory-merge.json` 或开发运行目录下的 `config/badinventory-merge.json`）。
+
+```json
+{
+  "local": {
+    "sophisticatedbackpacks": 0,
+    "mymod:backpack": 1,
+    "othermod:storage": 2
+  },
+  "remote": {
+    "me": 0,
+    "mymod:remote": 1
+  }
+}
+```
+
+- `local`/`remote` 两个映射的键是 `InventoryMergeSource.id()`，值是该类型内的优先级。
+- 注册新来源时若配置没有对应条目，会自动补入默认值并写回文件；已有合法配置覆盖调用方请求的优先级（`Registration.priority()` 返回生效值）。
+- 启动时自动加载。手工编辑后可在下一次启动生效，或调用 `InventoryMergeApi.reloadConfig()` 热应用（不改变已注册来源集合，只重读配置并重新排序）。
+- 内置来源的配置值强制为 0（填了其他值会在热加载时纠回并写回）；非内置来源配置值必须 ≥1（填 0/负数等非法值时会回退到该来源的注册默认优先级并写回）。配置里的旧条目（来源当前未注册）仍保留，重新注册后继续使用。
+
+## 查询与借用
+
+`InventoryMergeApi` 上的静态方法：
+
+- 视图：`applies(inv)`、`sources()`、`localSources()`、`remoteSources()`、`stacks(inv)`、`localStacks(inv)`、`remoteStacks(inv)`、`borrowable(inv)`。
+- 本地维护：`flushLocal(inv)`、`swapBorrowed(inv, borrowed, replacement)`。
+- 远程手牌：`remoteHand(player, reference)`（第一个非空令牌）、`settleHand(player, reference)`（发给所有远程源）、`forgetPlayer(player)`（发给所有源）。
+- 物品数据查询：`queryItem(ItemStack)` 按合并顺序返回所有把该栈识别为本来源媒介的
+  `InventoryMergeItemData` 列表；`isQualifyingItem(ItemStack)` 是“任一结果已满足全部物品侧
+  条件”的便捷判断。`InventoryMergeItemData` 含 `sourceId()`、`mode()`、`qualified()` 与不可变
+  `requirements()` 映射（可用 `requirement(name)` 读取单项）。内置键：
+  `InventoryMergeItemData.RESTOCK_UPGRADE`、`DEPOSIT_UPGRADE`（精妙背包取货/卸货）、
+  `IMPORT_CARD`、`EXPORT_CARD`（ME 终端进口/出口卡）。该查询只读物品栈，不需要玩家或世界，
+  不判断当前是否能作为来源参与合并（那仍由 `applies` 负责）。自定义来源可实现
+  `InventoryMergeSource.inspectItem(ItemStack)` 加入自己的媒介物品数据；默认返回 empty。
+- 指定目标：`applies(inv, target)`、`localStacks(inv, target)`、`remoteStacks(inv, target)`、
+  `stacks(inv, target)`、`borrowable(inv, target)`、`flushLocal(inv, target)`、
+  `swapBorrowed(inv, target, borrowed, replacement)`、`remoteHand(player, reference, target)`、
+  `settleHand(player, reference, target)`。不传目标的重载仍是全部适用来源/全部目标的合并。
+
+解析库存时的固定顺序：原版 36 格物品栏 → 各本地源 `borrowable` 活栈（模式内按 `priority` 升序、同值按注册顺序）→ 远程源令牌（同样按优先级）。`stacks` 仅用于数量与显示；`borrowable` 永远只来自本地源。`localSources()/remoteSources()/sources()/localStacks()/remoteStacks()/stacks()/borrowable()` 都返回该优先级顺序的快照。
+
+例如物品数据查询：
+
+```java
+List<InventoryMergeItemData> data = InventoryMergeApi.queryItem(stack);
+for (InventoryMergeItemData item : data) {
+    // item.sourceId() = "sophisticatedbackpacks" 或 "me" 或第三方 id
+    // item.mode() = LOCAL / REMOTE
+    if (item.requirement(InventoryMergeItemData.RESTOCK_UPGRADE)) { ... }
+}
+boolean itemSideReady = InventoryMergeApi.isQualifyingItem(stack);
+```
+
+`queryItem` 对精妙背包返回 `restock_upgrade`、`deposit_upgrade` 两项（拾取 Pickup 不算取货），
+对无线终端返回 `import_card`、`export_card` 两项；`qualified` 为所有物品侧需求均满足。
+终端没连线、没电或超出无线范围时物品仍可 `qualified=true`，`applies` 才会检查这些运行期
+条件；背包的穿戴/背包源可用性也仍由 `applies` 决定。
+
+## 来源目标与定向操作
+
+`InventoryMergeItemData.target()` 是该媒介物品携带的**来源目标**（`Optional<InventoryMergeTarget>`）。
+`InventoryMergeTarget` 由某个来源实例签发，公开：
+
+- `sourceId()`、`mode()`：签发来源的稳定 id 和模式；
+- `source()`：签发它的确切来源实例；
+- `parameter()`：不透明的源内参数，只有签发来源解释它；
+- `equals/hashCode`：同一来源实例且参数相等才是同一目标；换一个相同来源类的实例不算。
+
+目标只在物品能读出一个地址时存在。内置参数：
+
+- **精妙背包**：`parameter()` 是背包内容 UUID（`BackpackWrapper#getContentsUuid`）。它标识那一个
+  背包实例的存储内容；目标视图包含该根部背包的格子以及它下面递归展开的嵌套背包内容，不包含
+  其它携带/穿戴背包。只有这个 UUID 是当前携带或穿戴的合格（取货+卸货）根部来源时才
+  `applies=true`。同一个背包被当成嵌套项并入另一个根部目标时，内容归那个根目标；要单独选中它，
+  需要它能作为根部来源出现。
+- **ME 无线终端**有两种目标参数。普通无线终端的 `parameter()` 是终端保存的链接位置
+  `GlobalPos`（AE2 `WirelessTerminalItem#getLinkedPosition`，AE2WTLib 同样按方法形状读取）；
+  它不是 AE2 的实时 `IGrid`/网络 UUID：查询只读物品栈，执行时才由这个位置的链接解析活网格。
+  同一链接位置的终端选择同一个目标；**连向不同接入点、但实际属于同一个 ME 网络的两个终端会
+  有不同目标**，分别都能指向那个网络。终端的链接位置被改掉后，旧目标不再匹配它。没有保存链接
+  位置（从未连线）的终端没有目标；已保存链接位置、即使当前无网格/没电/超范围，也可有 target
+  但 `applies` 不通过。若终端同时装有 AE2WTLib `quantum_bridge_card` 和有效的
+  `ae2wtlib:singularity` 奇点组件，则改用另一个不透明的量子频率目标（奇点的
+  `AEComponents.ENTANGLED_SINGULARITY_ID`）：此时**不需要无线链接位置**，见下节。
+
+目标不是永久身份：它只属于签发时的来源实例，不序列化、不跨重连，也不自动随媒介物品同步。
+来源注销或卸载重注册后，旧目标在 API 上返回 `false`/空列表/不执行；重连或替换媒介后应重新
+`queryItem`。目标存在也不代表现在可用；每次定向调用仍检查卡片/升级、终端在物品栏/背包/Curios
+中的存在、联网/电量/范围、背包是否实际成为合格来源等运行期条件。选中 ME 目标只限制候选终端
+的链接参数或量子频率，不能绕过 AE2 的网格、电量、权限检查；同一目标有多个合格终端时仍按原扫描顺序选
+第一个。
+
+定向操作只作用于那一个目标，不会回退到无目标的整源钩子；ME 还按“玩家 + 目标”分开保存视图缓存
+和 `RemoteHand` 令牌状态。ME 的 `remoteHand(player, reference, target)` 只从目标网络发令牌，
+`settleHand(player, reference, target)` 只结算该目标；`settleHand(player, reference)` 仍会结算
+该玩家所有自动与定向令牌欠账。第三方带目标的远程来源也应让无目标 `settleHand` 结清自己的全部
+目标令牌（或要求调用方逐个定向结算）。
+
+两个内置来源自身也由目标模型实现，不额外维护一套平行的聚合逻辑：
+
+- **精妙背包**只有一个有序目标列表；无目标 `applies/stacks/flush/swapBorrowed` 是这个列表的
+  `any`、顺序拼接或逐目标执行。目标资格复用 `inspectItem` 的同一判定，目标视图包含该根部及
+  嵌套内容；`localStacks` 因此正好等于所有目标视图按序拼接的同一批活栈对象。
+- **ME** 的自动路径选“扫描到的第一个可达终端”，但会先把它解析成具体链接目标，再和显式
+  目标走同一套 `view(player,target)` / `remoteHandFor(...,target)` 缓存和令牌实现；没有
+  `target == null` 的独立视图/令牌状态。因此自动发出的令牌也钉在发令牌时的目标上：若该目标
+  之后不可达，已消费的欠账保留到它恢复，**不会改从另一个终端/网络扣电**。要使用另一目标需
+  显式传 target，或在旧令牌不再欠账后重新调用无目标 `remoteHand`。无目标 `settleHand` 会
+  结清该玩家的全部自动/定向目标欠账。
+- 合格但无法成为目标的媒介（读不出 contents UUID 的异常背包、既无保存链接位置也无有效量子
+  奇点的异常终端）不进入内置来源；正常已初始化/已链接或量子绑定的媒介均不受影响。
+
+### ME 无线范围与写回
+
+ME 的无线范围检查以**终端绑定的那个访问点方块**为准，不会从整张网络找任意近的启用访问点：
+
+- 在该 `GlobalPos` 的已加载方块实体上取 `IWirelessAccessPoint`，要求启用，并读取它当前的
+  `getRange()`（不是固定 16）。有限正数只允许同维度，按玩家实际坐标到方块整数坐标的三轴平方
+  距离做严格 `< range²` 判断。
+- `getRange()` 为正无穷时视为无限范围：距离不再限制，**也允许跨维度**。零、NaN、负无穷不
+  生效。连接仍在双卡、权限、电量等原检查之下；量子桥卡仍可独立跨维度接入。
+- 范围每次扫描读取；视图/自动目标最多有 250 ms 缓存。主物品栏/Curios 中的终端在副本上扣电，
+  再经原槽 writer 写回（主物品栏 `setItem`、Curios `setStackInSlot`），不原地修改容器持有的
+  活栈。背包内容走 live stack + `flushLocal` 的原位回写路径。
+
+### AEInfinityBooster 与 AE2WTLib 适配
+
+- **AEInfinityBooster 通过增幅卡扩展范围，不修改 `getRange()`。** 绑定访问点（仍须启用）增幅槽 0 里是
+  `aeinfinitybooster:infinity_card`（无限范围增幅器）时，同维度内无视距离；是
+  `aeinfinitybooster:dimension_card`（维度卡）时，同维度与跨维度都无视距离。没有这两种卡才
+  继续用 `getRange()` 的有限/正无穷规则；同网其它访问点的卡不替绑定方块放行。卡按注册物品 id
+  识别，AEInfinityBooster 是可选运行时依赖。直接 `getRange()` 返回正无穷（例如大量无线增幅器
+  溢出）时同样按无限范围/跨维度规则处理。
+- **量子桥卡从奇点绑定查找网络。** 查询看到量子桥卡 + 终端 `ae2wtlib:singularity` 组件中的
+  量子缠绕态奇点频率时，item-side `target()` 是这个频率的不透明内部目标。执行时在
+  `Locatables.quantumNetworkBridges()` 以该频率的正负两支找配对量子桥：取其可操作 `IGridNode`
+  的 `IGrid`，要求网络供电；终端仍有直接无线链接时，量子桥网格必须与该链接网格相同，否则不走
+  量子路径。成功即直接使用量子桥网格库存，不要求无线访问点，也不受其距离/维度限制；失败时可
+  回退可用的普通无线。更换奇点频率后旧目标不匹配。无线-only 终端的 `parameter` 仍是
+  `GlobalPos`；调用方只需把 `target()` 原样传回 API，不依赖内部类型。
+
+例如，先用物品数据查出终端/背包的 target，再指定它取用：
+
+```java
+InventoryMergeTarget target = InventoryMergeApi.queryItem(stack).stream()
+        .filter(InventoryMergeItemData::qualified)
+        .flatMap(data -> data.target().stream())
+        .findFirst()
+        .orElseThrow();
+
+List<ItemStack> stock = InventoryMergeApi.stacks(inventory, target); // 只这个目标
+ItemStack token = InventoryMergeApi.remoteHand(player, reference, target); // ME：只这个网络
+InventoryMergeApi.settleHand(player, reference, target);                 // 结算该目标令牌
+// 本地背包目标可用 InventoryMergeApi.borrowable(inventory, target)、
+// flushLocal(inventory, target) 与 swapBorrowed(inventory, target, borrowed, replacement)。
+```
+
+自定义来源要支持目标：让 `inspectItem` 返回
+`new InventoryMergeItemData(id(), mode(), qualified, requirements, Optional.of(new InventoryMergeTarget(this, parameter)))`，
+并在自己的来源类中覆盖对应的带 target 重载（基础 `applies/stacks`、本地 `borrowable/flush/swapBorrowed`、
+远程 `remoteHand/settleHand`）。只提供 target 不覆盖这些方法时，定向操作按默认实现视为不支持
+（不是退回整源）。现有不带 target 的第三方实现完全兼容。
+
+## 内置实现
+
+- `integration.backpack.BackpackStorage`：`LocalInventorySource`，id 为 `sophisticatedbackpacks`、优先级 0，`BackpackIntegration` 在 NeoForge 初始化时注册。`inspectItem` 用 Sophisticated 的 `BackpackWrapper`/`UpgradeHandler.getWrappersThatImplement` 返回取货/卸货升级需求，并返回以内容 UUID 为目标；缓存就是有序 `TargetView` 列表，无目标视图由这些目标视图按序拼接，资格/刷新也复用同一 `inspectItem` 判定，不保留另一份聚合缓存。
+- `integration.me.MeStorage`：`RemoteInventorySource`，id 为 `me`、优先级 0，`MeIntegration` 在检测到 AE2 + 输入/输出卡附属后注册。它在扫描背包里的终端时使用 `InventoryMergeApi.localStacks`，在扣电后使用 `flushLocal`。`inspectItem` 用 `MeTerminals.looksLikeTerminal`/`hasCard` 返回终端的两张卡需求，并返回以 `getLinkedPosition` 的 `GlobalPos` 为目标。按目标扫描用 `MeTerminals.scan(..., target)` 先按保存的链接位置过滤候选，再走同一套双卡与联网/电量/范围/量子桥检查；无目标路径先把第一个可达终端解析成具体目标，再复用同一目标视图/令牌实现（缓存和 `RemoteHand` 都以“玩家 + 非空目标”为键，没有空目标状态）。若运行环境装有 Curios（可选依赖），`MeIntegration` 还会用 `CuriosSlotQuery` 读取已装备饰品栏里的非空栈并交给同一 `MeTerminals` 终端扫描；位置诊断格式为 `curios[<slotType>/<index>]`。这只用于寻找无线终端，不把饰品物品并入 `stacks`/`borrowable` 或增加可借物品。
+- Fabric 端不加载第三方集成，API 注册表为空；第三方模组可自行实现并注册。

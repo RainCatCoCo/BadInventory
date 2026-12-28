@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "dev.raincatcoco.badinventory.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "PlayerMixin",
+    "ServerPlayerMixin",
+    "LivingEntityMixin",
+    "SwapHandsMixin",
+    "PlayerActionMixin",
+    "InventoryMenuMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

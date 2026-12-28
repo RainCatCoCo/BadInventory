@@ -1,0 +1,43 @@
+# Gradle
+.gradle/
+build/
+out/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Minecraft / Fabric runs
+runs/
+run/
+*.log
+
+# Local scratch. Shared toolchain files (Gradle home, local Maven mirror, reusable tools,
+# third-party dev jars) live in ../environment, outside this repository.
+tools/*.jar
+tools/*.zip
+tools/*.json
+temp/
+logs/*
+!logs/README.md
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+
+visual*.log
+neoforge-run*.log
+*-compile.log
+*-build.log
+probe*.log
+
+# Third-party dev jars (JEI, AE2, Sophisticated Backpacks/Core) live in the workspace-shared
+# ../environment/deps/external and are not part of this repository. libs/ holds the current
+# version's built release artifacts.

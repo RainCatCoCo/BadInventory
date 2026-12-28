@@ -1,0 +1,25 @@
+{
+  "required": true,
+  "package": "dev.raincatcoco.badinventory.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "refmap": "badinventory.refmap.json",
+  "mixins": [
+    "PlayerMixin",
+    "ServerPlayerMixin",
+    "LivingEntityMixin",
+    "SwapHandsMixin",
+    "PlayerActionMixin",
+    "InventoryMenuMixin"
+  ],
+  "client": [
+    "KeyboardHandlerMixin",
+    "ContainerScreenMixin",
+    "InventoryScreenMixin",
+    "HoveredSlotAccessor",
+    "KeyMappingAccessor",
+    "KeyboardInputMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

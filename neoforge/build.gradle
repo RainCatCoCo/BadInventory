@@ -1,0 +1,156 @@
+plugins {
+    id 'multiloader-loader'
+    id 'net.neoforged.moddev'
+}
+
+// Published jars belong to the versioned archive in the repository root's libs/ (ADR-0056/ADR-0058):
+// libs/neoforge/<neoforge_libs_version>/<mod-version>/<jar>, sources jar in .../source/.
+// neoforge_libs_version is the user-renamed archive directory label for the supported range
+// 21.1.248–21.1.268; neoforge_version stays the development/compile baseline (21.1.268).
+def releaseLibsDir = rootProject.file("libs/neoforge/${neoforge_libs_version}/${version}")
+def releaseSourceDir = new File(releaseLibsDir, 'source')
+tasks.named('jar') {
+    destinationDirectory.set(releaseLibsDir)
+}
+tasks.named('sourcesJar') {
+    destinationDirectory.set(releaseSourceDir)
+}
+
+repositories {
+    maven {
+        name = 'BlameJared'
+        url = 'https://maven.blamejared.com/'
+    }
+}
+
+// Third-party dev jars are shared workspace assets, not part of this repository.
+// They live in <shared_environment_dir>/deps/external (default: ../environment).
+def sharedEnvironmentDir = rootProject.file(findProperty('shared_environment_dir') ?: '../environment')
+def externalDepsDir = new File(sharedEnvironmentDir, 'deps/external')
+
+dependencies {
+    // JEI is an optional integration: API for compiling, full jar only for dev runs.
+    compileOnly "mezz.jei:jei-1.21.1-neoforge-api:${jei_neoforge_version}"
+    runtimeOnly "mezz.jei:jei-1.21.1-neoforge:${jei_neoforge_version}"
+
+    // AE2 + the import/export card addon: NeoForge-only, no maven, local jars. The addon is only
+    // needed at runtime (its cards are matched by registry id), AE2 itself is needed to compile
+    // against its API.
+    compileOnly files("${externalDepsDir}/appliedenergistics2-${ae2_version}.jar")
+    runtimeOnly files("${externalDepsDir}/appliedenergistics2-${ae2_version}.jar")
+    runtimeOnly files("${externalDepsDir}/ae2importexportcard-${ae2_addon_version}.jar")
+    // AE2 hard-depends on GuideME for its guide book.
+    runtimeOnly files("${externalDepsDir}/guideme-${guideme_version}.jar")
+
+    // Curios is optional at runtime: only the ME terminal scan touches its API, behind a
+    // ModList.isLoaded guard in a separate class. Dev jar is local (no maven needed).
+    compileOnly files("${externalDepsDir}/curios-neoforge-${curios_version}.jar")
+    // Curios 9.6.1 itself requires NeoForge >=21.1.265, so when compiling/checking the older
+    // 21.1.248 baseline use -PnoCurios to test the mod's guarded optional-absence path.
+    if (!project.hasProperty('noCurios')) {
+        runtimeOnly files("${externalDepsDir}/curios-neoforge-${curios_version}.jar")
+    }
+
+    // Optional at runtime and never linked at compile time: Quantum Bridge Card/singularity and
+    // AEInfinityBooster access-point cards are recognised through registries/reflection only.
+    // Local jars keep the dev checks representative when these addons are installed.
+    runtimeOnly files("${externalDepsDir}/ae2wtlib-${ae2wtlib_version}.jar")
+    runtimeOnly files("${externalDepsDir}/aeinfinitybooster-neoforge-${aeinfinitybooster_version}.jar")
+
+    // Sophisticated Backpacks 1.21.1 is NeoForge-only and has no maven, so the dev jars are local.
+    compileOnly files(
+            "${externalDepsDir}/sophisticatedcore-${sophisticatedcore_version}.jar",
+            "${externalDepsDir}/sophisticatedbackpacks-${sophisticatedbackpacks_version}.jar")
+    runtimeOnly files(
+            "${externalDepsDir}/sophisticatedcore-${sophisticatedcore_version}.jar",
+            "${externalDepsDir}/sophisticatedbackpacks-${sophisticatedbackpacks_version}.jar")
+}
+
+neoForge {
+    version = neoforge_version
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+    runs {
+        configureEach {
+            systemProperty('neoforge.enabledGameTestNamespaces', mod_id)
+            ideName = "NeoForge ${it.name.capitalize()} (${project.path})"
+        }
+        client {
+            client()
+            programArguments.addAll '--quickPlaySingleplayer', 'TestWorld', '--username', 'DevPlayer'
+            systemProperty 'badinventory.devTest', 'true'
+            if (project.hasProperty('backpack')) {
+                systemProperty 'badinventory.devBackpack', 'true'
+            }
+            if (project.hasProperty('me')) {
+                systemProperty 'badinventory.devMe', 'true'
+            }
+            if (project.hasProperty('noscript')) {
+                systemProperty 'badinventory.devNoScript', 'true'
+            }
+            if (project.hasProperty('picker')) {
+                systemProperty 'badinventory.devPicker', 'true'
+            }
+            if (project.hasProperty('binding')) {
+                systemProperty 'badinventory.devBinding', 'true'
+            }
+            if (project.hasProperty('gesture')) {
+                systemProperty 'badinventory.devGesture', 'true'
+            }
+            if (project.hasProperty('ring')) {
+                systemProperty 'badinventory.devRing', 'true'
+            }
+            if (project.hasProperty('ringshot')) {
+                systemProperty 'badinventory.devRing', 'true'
+                systemProperty 'badinventory.devRingShot', 'true'
+            }
+            if (project.hasProperty('ringidle')) {
+                systemProperty 'badinventory.devRing', 'true'
+                systemProperty 'badinventory.devRingShot', 'true'
+                systemProperty 'badinventory.devRingIdle', 'true'
+            }
+            if (project.hasProperty('hudshot') || project.hasProperty('hudidle')) {
+                systemProperty 'badinventory.devHudShot', 'true'
+                systemProperty 'badinventory.devHudArmed', project.hasProperty('hudshot') ? 'true' : 'false'
+            }
+            if (project.hasProperty('pickerswap')) {
+                systemProperty 'badinventory.devPickerSwap', 'true'
+                systemProperty 'badinventory.devFakeBookmarks', 'true'
+            }
+            if (project.hasProperty('mergeapi')) {
+                systemProperty 'badinventory.devMergeApi', 'true'
+            }
+            if (project.hasProperty('guipreload')) {
+                systemProperty 'badinventory.devGuiPreload', 'true'
+            }
+            if (project.hasProperty('fakebookmarks')) {
+                systemProperty 'badinventory.devFakeBookmarks', 'true'
+            }
+            if (project.hasProperty('guitextures')) {
+                systemProperty 'badinventory.devGuiTextures', 'true'
+            }
+            if (project.hasProperty('radialapi')) {
+                systemProperty 'badinventory.devRadialApi', 'true'
+            }
+            if (project.hasProperty('radialstylecustom')) {
+                systemProperty 'badinventory.devRadialStyleCustom', 'true'
+            }
+            if (project.hasProperty('radialshot')) {
+                systemProperty 'badinventory.devRadialShot', 'true'
+            }
+            if (project.hasProperty('mappingbinding')) {
+                systemProperty 'badinventory.devMappingBinding', 'true'
+            }
+        }
+        server {
+            server()
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}

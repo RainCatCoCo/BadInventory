@@ -1,0 +1,99 @@
+plugins {
+    id 'multiloader-loader'
+    id 'fabric-loom'
+}
+
+// Published jars belong to the versioned archive in the repository root's libs/ (ADR-0056/ADR-0058):
+// libs/fabric/<fabric-loader-version>/<mod-version>/<jar>, sources jar in .../source/.
+// Loom builds intermediate jars in fabric/build/devlibs (jar/sourcesJar); the final remapped
+// jar and remapped sources jar are the release artifacts written to libs/.
+def releaseLibsDir = rootProject.file("libs/fabric/${fabric_loader_version}/${version}")
+def releaseSourceDir = new File(releaseLibsDir, 'source')
+tasks.named('remapJar') {
+    destinationDirectory.set(releaseLibsDir)
+}
+tasks.matching { it.name == 'remapSourcesJar' }.configureEach {
+    destinationDirectory.set(releaseSourceDir)
+}
+
+repositories {
+    maven {
+        name = 'BlameJared'
+        url = 'https://maven.blamejared.com/'
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.layered {
+        officialMojangMappings()
+        parchment("org.parchmentmc.data:parchment-${parchment_minecraft}:${parchment_version}@zip")
+    }
+    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+
+    // JEI is an optional integration: API for compiling, full jar only for dev runs.
+    modCompileOnly "mezz.jei:jei-1.21.1-fabric-api:${jei_version}"
+    modRuntimeOnly "mezz.jei:jei-1.21.1-fabric:${jei_version}"
+}
+
+loom {
+    mixin {
+        defaultRefmapName.set("${mod_id}.refmap.json")
+    }
+    runs {
+        client {
+            client()
+            setConfigName('Fabric Client')
+            ideConfigGenerated(true)
+            runDir('runs/client')
+            if (project.hasProperty('mp')) {
+                programArgs '--quickPlayMultiplayer', '127.0.0.1:25565'
+            } else {
+                programArgs '--quickPlaySingleplayer', 'TestWorld'
+            }
+            property 'badinventory.devTest', 'true'
+            programArgs '--username', 'DevPlayer'
+            if (project.hasProperty('degraded')) {
+                property 'badinventory.forceDegraded', 'true'
+            }
+            if (project.hasProperty('persist')) {
+                property 'badinventory.devPersist', 'true'
+            }
+            if (project.hasProperty('fresh')) {
+                property 'badinventory.devFresh', 'true'
+            }
+            if (project.hasProperty('swap')) {
+                property 'badinventory.devSwap', 'true'
+            }
+            if (project.hasProperty('creative')) {
+                property 'badinventory.devCreative', 'true'
+            }
+            if (project.hasProperty('wheel')) {
+                property 'badinventory.devWheel', 'true'
+            }
+            if (project.hasProperty('deselect')) {
+                property 'badinventory.devDeselect', 'true'
+            }
+            if (project.hasProperty('f3check')) {
+                property 'badinventory.devF3Check', 'true'
+            }
+            if (project.hasProperty('firsthold')) {
+                property 'badinventory.devFirstHold', 'true'
+            }
+            if (project.hasProperty('perf')) {
+                property 'badinventory.devPerf', 'true'
+            }
+            if (project.hasProperty('noitems')) {
+                property 'badinventory.devNoItems', 'true'
+            }
+        }
+        server {
+            server()
+            setConfigName('Fabric Server')
+            ideConfigGenerated(true)
+            runDir('runs/server')
+            property 'badinventory.devTest', 'true'
+        }
+    }
+}

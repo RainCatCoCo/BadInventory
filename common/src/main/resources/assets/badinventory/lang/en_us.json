@@ -1,0 +1,8 @@
+{
+  "key.categories.badinventory": "Bad Inventory",
+  "key.badinventory.toggle": "Toggle side bar shortcuts",
+  "screen.badinventory.radial": "Side bar",
+  "message.badinventory.no_server": "This server does not have Bad Inventory; the side bar is hidden. Use /badinv hint off to silence this message.",
+  "message.badinventory.hint_on": "Bad Inventory hints enabled.",
+  "message.badinventory.hint_off": "Bad Inventory hints disabled (availability checks still run)."
+}

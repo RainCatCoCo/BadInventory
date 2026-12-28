@@ -1,0 +1,8 @@
+{
+  "key.categories.badinventory": "“糟糕”的物品栏",
+  "key.badinventory.toggle": "切换侧边快捷栏快捷键",
+  "screen.badinventory.radial": "侧边快捷栏",
+  "message.badinventory.no_server": "此服务器未安装“糟糕”的物品栏，侧边快捷栏已隐藏。可用 /badinv hint off 关闭此提示。",
+  "message.badinventory.hint_on": "已开启提示（检测始终进行）。",
+  "message.badinventory.hint_off": "已关闭提示（检测仍照常进行）。"
+}

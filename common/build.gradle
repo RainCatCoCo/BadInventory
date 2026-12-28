@@ -1,0 +1,46 @@
+plugins {
+    id 'multiloader-common'
+    id 'net.neoforged.moddev'
+}
+
+// The common jar is an internal build artifact (not installable on its own), but it is still
+// stored with all other build outputs in the repository-root libs/ tree (ADR-0056/ADR-0058):
+// libs/common/<minecraft-version>/<mod-version>/<jar>, with the sources jar in .../source/.
+def releaseLibsDir = rootProject.file("libs/common/${minecraft_version}/${version}")
+def releaseSourceDir = new File(releaseLibsDir, 'source')
+tasks.named('jar') {
+    destinationDirectory.set(releaseLibsDir)
+}
+tasks.named('sourcesJar') {
+    destinationDirectory.set(releaseSourceDir)
+}
+
+neoForge {
+    neoFormVersion = neo_form_version
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+}
+
+dependencies {
+    compileOnly group: 'org.spongepowered', name: 'mixin', version: '0.8.5'
+    compileOnly group: 'io.github.llamalad7', name: 'mixinextras-common', version: '0.3.5'
+    annotationProcessor group: 'io.github.llamalad7', name: 'mixinextras-common', version: '0.3.5'
+}
+
+configurations {
+    commonJava {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonResources {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+}
+
+artifacts {
+    commonJava sourceSets.main.java.sourceDirectories.singleFile
+    commonResources sourceSets.main.resources.sourceDirectories.singleFile
+}
