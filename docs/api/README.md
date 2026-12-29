@@ -4,6 +4,7 @@
 
 | 版本 | 状态 | 文档 |
 |---|---|---|
-| `0.1.0beta` | 当前 | [库存合并 API](0.1.0beta/inventory-merge.md) · [轮盘 API 与资源包样式](0.1.0beta/radial.md) |
+| `0.1.1beta` | 当前 | [库存合并 API](0.1.1beta/inventory-merge.md) · [轮盘 API 与资源包样式](0.1.1beta/radial.md) |
+| `0.1.0beta` | 只读快照 | [库存合并 API](0.1.0beta/inventory-merge.md) · [轮盘 API 与资源包样式](0.1.0beta/radial.md) |
 
 约定：已发布版本的目录是只读快照，发布后不再修改；API 行为发生变化时新增版本目录并更新本索引，不覆盖过去版本。

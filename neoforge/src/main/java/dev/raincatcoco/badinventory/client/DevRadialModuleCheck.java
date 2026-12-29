@@ -142,8 +142,8 @@ public final class DevRadialModuleCheck {
                     "the default radial is the original twelve-slot page from the built-in group");
 
             check(radial.devRadialOptionCount() == 12
-                            && BuiltInRadials.itemSlots().option(0).type() == RadialOptionType.ITEM_SLOT,
-                    "the first built-in radial still exposes twelve ITEM_SLOT options");
+                            && BuiltInRadials.itemSlots().option(0).type() == RadialOptionType.GRAPHIC,
+                    "the first built-in radial still exposes twelve item options via the GRAPHIC display");
             check(radial.keyPressed(GLFW.GLFW_KEY_3, 0, 0)
                             && radial.devRadialId().equals(BuiltInRadials.KEY_MAPPINGS_ID)
                             && radial.devRadialPageIndex() == 1,
@@ -329,8 +329,8 @@ public final class DevRadialModuleCheck {
                 "registered selection methods are queryable in registration order");
         check(BuiltInRadials.itemSlots().options().size() == RadialApi.MAX_OPTIONS
                         && BuiltInRadials.itemSlots().options().stream()
-                        .allMatch(option -> option.type() == RadialOptionType.ITEM_SLOT),
-                "the original twelve options are registered as ITEM_SLOT options");
+                        .allMatch(option -> option.type() == RadialOptionType.GRAPHIC),
+                "the original twelve item options are registered through the GRAPHIC display");
 
         boolean orphanRejected = false;
         try {
@@ -365,11 +365,11 @@ public final class DevRadialModuleCheck {
                                 && RadialApi.selectionTypes().contains(radial.selectionType())),
                 "every registered radial has a registered selected-option executor");
         check(mixedRadial.optionCount() == 3
-                        && mixedRadial.options().get(0).type() == RadialOptionType.ITEM_SLOT
-                        && mixedRadial.options().get(1).type() == RadialOptionType.KEY_MAPPING
+                        && mixedRadial.options().get(0).type() == RadialOptionType.GRAPHIC
+                        && mixedRadial.options().get(1).type() == RadialOptionType.TEXT
                         && mixedRadial.options().get(2).type() == RadialOptionType.OTHER
                         && mixedRadial.option(3) == null,
-                "a radial can mix ITEM_SLOT, KEY_MAPPING and OTHER option types");
+                "a radial can mix GRAPHIC (item), TEXT (key mapping) and OTHER option types");
         check(mixedRadial.options().get(0).label().getString().equals("测试物品槽")
                         && mixedRadial.options().get(2).label().getString().equals("自定义动作"),
                 "option labels are supplied through the API and remain dynamic");

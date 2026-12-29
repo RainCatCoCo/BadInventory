@@ -143,6 +143,9 @@ neoForge {
             if (project.hasProperty('mappingbinding')) {
                 systemProperty 'badinventory.devMappingBinding', 'true'
             }
+            if (project.hasProperty('radiallock')) {
+                systemProperty 'badinventory.devRadialLock', 'true'
+            }
         }
         server {
             server()

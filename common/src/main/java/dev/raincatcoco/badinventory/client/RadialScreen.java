@@ -10,6 +10,7 @@ import dev.raincatcoco.badinventory.api.radial.RadialBindingType;
 import dev.raincatcoco.badinventory.api.radial.RadialGroup;
 import dev.raincatcoco.badinventory.api.radial.RadialOption;
 import dev.raincatcoco.badinventory.api.radial.RadialOptionInteraction;
+import dev.raincatcoco.badinventory.api.radial.RadialOptionType;
 import dev.raincatcoco.badinventory.api.radial.RadialPresentation;
 import dev.raincatcoco.badinventory.api.radial.RadialSelectionContext;
 import dev.raincatcoco.badinventory.client.binding.ItemPicker;
@@ -17,6 +18,7 @@ import dev.raincatcoco.badinventory.client.hud.SideBarHud;
 import dev.raincatcoco.badinventory.client.hud.SideBarTextures;
 import dev.raincatcoco.badinventory.client.radial.BuiltInRadials;
 import dev.raincatcoco.badinventory.client.radial.KeyMappingBindings;
+import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.client.radial.RadialStyle;
 import dev.raincatcoco.badinventory.client.radial.RadialStyleLoader;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
@@ -193,6 +195,8 @@ public class RadialScreen extends Screen {
     private final double[] slotAngleNow = new double[COUNT];
     private final double[] slotOutwardNow = new double[COUNT];
     private final double[] slotScaleNow = new double[COUNT];
+    /** Dev-only: how many frames drew each GRAPHIC option's image in sector layout. */
+    private final int[] graphicDraws = new int[COUNT];
     private static final double ANIM_EPSILON = 1.0e-5;
     /** Dev-only animation clock override (nanoseconds), null in normal play. */
     private Long devClockNanos;
@@ -259,8 +263,30 @@ public class RadialScreen extends Screen {
         this.radialGroups = RadialApi.groups();
         RadialGroup initialGroup = BuiltInRadials.group();
         int initialIndex = this.radialGroups.indexOf(initialGroup);
+        int initialPage = 0;
+        // When a radial is locked onto the side bar, open the wheel on that radial again so the
+        // player can inspect, relock or unlock it without hunting through the pages.
+        Radial locked = ClientState.lockedRadial();
+        if (locked != null) {
+            boolean found = false;
+            for (int groupIndex = 0; groupIndex < this.radialGroups.size(); groupIndex++) {
+                List<Radial> pages = this.radialGroups.get(groupIndex).radials();
+                for (int pageIndex = 0; pageIndex < pages.size(); pageIndex++) {
+                    if (pages.get(pageIndex) == locked) {
+                        initialIndex = groupIndex;
+                        initialPage = pageIndex;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    break;
+                }
+            }
+        }
         if (initialIndex < 0 || initialGroup.radials().isEmpty()) {
             initialIndex = 0;
+            initialPage = 0;
             while (initialIndex < this.radialGroups.size()
                     && this.radialGroups.get(initialIndex).radials().isEmpty()) {
                 initialIndex++;
@@ -270,10 +296,9 @@ public class RadialScreen extends Screen {
             }
         }
         this.radialGroupIndex = initialIndex;
-        this.radialPageIndex = 0;
-        this.currentRadial = initialGroup.radials().isEmpty()
-                ? this.radialGroups.get(initialIndex).radials().get(0) : initialGroup.radials().get(0);
-        this.radialPageMemory.put(this.currentRadial.group().id(), 0);
+        this.radialPageIndex = initialPage;
+        this.currentRadial = this.radialGroups.get(initialIndex).radials().get(initialPage);
+        this.radialPageMemory.put(this.currentRadial.group().id(), initialPage);
         this.openedAtMs = pressedAtMs;
         this.openedAt = pressedAtMs;
         // Remember the selection at the instant of opening. Merely opening the radial must not
@@ -299,6 +324,11 @@ public class RadialScreen extends Screen {
 
     @Override
     public void onClose() {
+        // A direct-execute locked bar must never leave a side slot selected after the wheel exits
+        // (even if something selected one while the wheel was open).
+        if (RadialLock.isDirectExecute(ClientState.lockedRadial())) {
+            RadialLock.clearSideSelection();
+        }
         ClientLoop.onRadialClosed();
         super.onClose();
     }
@@ -1042,8 +1072,11 @@ public class RadialScreen extends Screen {
     }
 
     private boolean isSectorPresentation() {
-        return this.currentRadial != null
-                && this.currentRadial.presentation() == RadialPresentation.SECTOR;
+        if (this.currentRadial == null) {
+            return false;
+        }
+        RadialPresentation presentation = this.currentRadial.presentation();
+        return presentation == RadialPresentation.SECTOR || presentation == RadialPresentation.GRAPHIC;
     }
 
     /** Width of one sector's text block, kept below the spacing of adjacent option centres. */
@@ -1113,6 +1146,45 @@ public class RadialScreen extends Screen {
     private void drawSectorOptionInfo(GuiGraphics graphics, RadialOption option) {
         List<String> lines = wrappedInfoLines(option, sectorInfoWidth(), sectorInfoMaxLines());
         drawInfoBlock(graphics, lines, 0.0, 0.0);
+    }
+
+    /**
+     * Draw the image of a GRAPHIC option centered in a {@code size} × {@code size} box around the
+     * current pose origin. A GRAPHIC option carries either a PNG texture (RadialOption.graphic)
+     * or an item icon (RadialOption.itemSlot); both use this same GRAPHIC display. Returns false
+     * when this is not a graphic with drawable content.
+     */
+    private boolean drawOptionGraphic(GuiGraphics graphics, RadialOption option, int size) {
+        if (option.type() != RadialOptionType.GRAPHIC) {
+            return false;
+        }
+        if (option.renderTexture(graphics, -size / 2, -size / 2, size, size)) {
+            return true;
+        }
+        ItemStack icon = option.itemStack();
+        if (icon != null && !icon.isEmpty()) {
+            float scale = size / 16.0f;
+            graphics.pose().pushPose();
+            graphics.pose().scale(scale, scale, 1.0f);
+            graphics.renderItem(icon, -8, -8);
+            graphics.pose().popPose();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Draw a sector's content: a GRAPHIC option's image (PNG texture or item icon) centered in
+     * the same info block that text options use (so both scale, wrap area and numbering match),
+     * or the wrapped text lines of a TEXT/OTHER option.
+     */
+    private void drawSectorOptionDisplay(GuiGraphics graphics, RadialOption option, int index) {
+        int size = Math.max(4, Math.min(sectorInfoWidth(), sectorInfoMaxLines() * this.font.lineHeight));
+        if (drawOptionGraphic(graphics, option, size)) {
+            this.graphicDraws[index]++;
+            return;
+        }
+        drawSectorOptionInfo(graphics, option);
     }
 
     /** Put the number at the centre of the sector's inner edge (inside the ring). */
@@ -1301,7 +1373,7 @@ public class RadialScreen extends Screen {
                 }
             }
             if (option != null && sectorPresentation) {
-                drawSectorOptionInfo(graphics, option);
+                drawSectorOptionDisplay(graphics, option, i);
                 drawSectorNumber(graphics, i, pos, scale);
             } else if (option != null) {
                 option.render(graphics, slot, i == highlight, partialTick);
@@ -1343,7 +1415,13 @@ public class RadialScreen extends Screen {
                     graphics.pose().pushPose();
                     graphics.pose().translate((float) cx, (float) cy, 0.0f);
                     graphics.pose().scale(scale, scale, 1.0f);
-                    drawInfoBlock(graphics, lines, 0.0, 0.0);
+                    // A graphic's centre preview (texture or item icon) mirrors a text option's
+                    // centre text.
+                    int previewSize = Math.max(4, Math.min(deadZoneInfoWidth(),
+                            deadZoneInfoMaxLines() * this.font.lineHeight));
+                    if (!drawOptionGraphic(graphics, option, previewSize)) {
+                        drawInfoBlock(graphics, lines, 0.0, 0.0);
+                    }
                     graphics.pose().popPose();
                     centerColor = 0xFFFFFFFF;
                 } else {
@@ -1363,8 +1441,14 @@ public class RadialScreen extends Screen {
                 hint = "左键槽位进入绑定 · 滚轮中心循环选择 · 右键外侧清空全部";
             } else if (BuiltInRadials.isKeyMappings(this.currentRadial)) {
                 hint = "左键槽位进入映射绑定 · 滚轮中心循环选择 · 右键外侧清空全部";
-            } else {
+            } else if (this.currentRadial.editable()) {
                 hint = "左键打开绑定界面 · 滚轮中心循环选择";
+            } else {
+                hint = "滚轮中心循环选择";
+            }
+            if (RadialLock.isLockable(this.currentRadial)) {
+                hint += RadialLock.isLocked(this.currentRadial)
+                        ? " · 中键中心解除锁定" : " · 中键中心锁定轮盘";
             }
             int hintY = sectorPresentation
                     ? this.height - MARGIN - this.font.lineHeight
@@ -2393,6 +2477,16 @@ public class RadialScreen extends Screen {
         return this.isSectorPresentation();
     }
 
+    /** Dev-only: how many frames drew this GRAPHIC option's image in sector layout. */
+    public int devGraphicDraws(int index) {
+        return index >= 0 && index < COUNT ? this.graphicDraws[index] : 0;
+    }
+
+    /** Dev-only: zero the per-option GRAPHIC draw counters before a render-path assertion. */
+    public void devResetGraphicDraws() {
+        java.util.Arrays.fill(this.graphicDraws, 0);
+    }
+
     public int devSectorInfoWidth() {
         layout();
         return this.sectorInfoWidth();
@@ -2506,6 +2600,22 @@ public class RadialScreen extends Screen {
             return true;
         }
 
+        // Middle click in the dead zone locks this radial's content onto the side bar. Only the
+        // item (SLOT) and GRAPHIC presentations can be locked; text-only radials ignore it.
+        if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE && dist < inner
+                && RadialLock.isLockable(this.currentRadial)) {
+            boolean wasLocked = RadialLock.isLocked(this.currentRadial);
+            boolean directExecute = RadialLock.isDirectExecute(this.currentRadial);
+            RadialLock.toggle(this.currentRadial);
+            if (wasLocked || directExecute) {
+                // The old kept/wheel slot must not be applied when the shortcut is released.
+                // A direct-execute bar also clears the selected side slot when it is locked.
+                this.keptSlot = -1;
+                this.wheelSlot = -1;
+            }
+            return true;
+        }
+
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dist < inner) {
             if (BuiltInRadials.isItemSlots(this.currentRadial)) {
                 PlatformHolder.get().sendToServer(new ClearSelectionPayload());
@@ -2546,7 +2656,9 @@ public class RadialScreen extends Screen {
         }
 
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && this.hovered >= 0) {
-            openBindingForOption(this.hovered);
+            if (this.currentRadial.editable()) {
+                openBindingForOption(this.hovered);
+            }
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -2554,6 +2666,9 @@ public class RadialScreen extends Screen {
 
     /** Left-click opens the binding-interface type registered with the current radial. */
     private void openBindingForOption(int index) {
+        if (!this.currentRadial.editable()) {
+            return;
+        }
         RadialBindingType bindingType = this.currentRadial.bindingType();
         bindingType.open(new RadialBindingContext(this.minecraft, this, this.currentRadial, index));
     }

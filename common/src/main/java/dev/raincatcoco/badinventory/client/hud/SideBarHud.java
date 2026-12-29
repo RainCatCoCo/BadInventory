@@ -1,7 +1,11 @@
 package dev.raincatcoco.badinventory.client.hud;
 
+import dev.raincatcoco.badinventory.api.radial.Radial;
+import dev.raincatcoco.badinventory.api.radial.RadialOption;
 import dev.raincatcoco.badinventory.client.ClientConfig;
 import dev.raincatcoco.badinventory.client.ClientState;
+import dev.raincatcoco.badinventory.client.radial.BuiltInRadials;
+import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.core.BorrowService;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
 import net.minecraft.client.DeltaTracker;
@@ -32,6 +36,9 @@ public final class SideBarHud {
     private static final int[] counts = new int[COUNT];
     private static final ItemStack[] displays = new ItemStack[COUNT];
     private static final int[] displaySlots = new int[COUNT];
+    /** Counts for a locked radial with item presentation and the ITEM selection executor. */
+    private static final int[] lockedCounts = new int[COUNT];
+    private static Radial cachedLocked;
 
     private SideBarHud() {
     }
@@ -82,7 +89,15 @@ public final class SideBarHud {
         }
 
         long startedAt = System.nanoTime();
-        refreshCache(minecraft);
+        // The ordinary item-slot wheel keeps the original binding/count path. A locked radial
+        // replaces the side bar's content; its SLOT options render their own icon and (only for
+        // item + ITEM selection) a count, while direct-execute bars show icons only.
+        Radial locked = ClientState.lockedRadial();
+        if (locked != null
+                && (locked == BuiltInRadials.itemSlots() || !RadialLock.isLockable(locked))) {
+            locked = null;
+        }
+        refreshCache(minecraft, locked);
 
         int x = MARGIN;
         int slot = slotSize(graphics.guiHeight());
@@ -95,29 +110,58 @@ public final class SideBarHud {
         // before renderSlot draws the items.
         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
         com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
-        textures.drawSidebar(graphics, x, y, slot, ClientState.selected());
+        // A direct-execute locked bar must not show a selection frame even if a stale server sync
+        // briefly still reports an old selected index.
+        int selectedForFrame = locked != null && RadialLock.isDirectExecute(locked)
+                ? -1 : ClientState.selected();
+        textures.drawSidebar(graphics, x, y, slot, selectedForFrame);
         // From here on leave blending exactly as vanilla leaves it before renderSlot: off.
         com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 
-        for (int i = 0; i < COUNT; i++) {
-            int slotY = y + i * slot;
-            ItemStack reference = ClientState.bindings().get(i);
-            if (!reference.isEmpty() && !Boolean.getBoolean("badinventory.devNoItems")) {
-                ItemStack display = displays[i];
-                if (display == null || display.isEmpty()) {
-                    display = reference;
+        if (locked == null) {
+            for (int i = 0; i < COUNT; i++) {
+                int slotY = y + i * slot;
+                ItemStack reference = ClientState.bindings().get(i);
+                if (!reference.isEmpty() && !Boolean.getBoolean("badinventory.devNoItems")) {
+                    ItemStack display = displays[i];
+                    if (display == null || display.isEmpty()) {
+                        display = reference;
+                    }
+                    graphics.renderItem(display, x + (slot - 16) / 2, slotY + (slot - 16) / 2);
                 }
-                graphics.renderItem(display, x + (slot - 16) / 2, slotY + (slot - 16) / 2);
             }
+        } else {
+            // Option renderers (notably GRAPHIC blits) assume GUI alpha blending like the radial.
+            com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+            com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+            for (int i = 0; i < COUNT; i++) {
+                RadialOption option = locked.option(i);
+                if (option == null) {
+                    continue;
+                }
+                graphics.pose().pushPose();
+                graphics.pose().translate(x + slot / 2.0f, y + i * slot + slot / 2.0f, 0.0f);
+                option.render(graphics, slot, false, 0.0f);
+                graphics.pose().popPose();
+            }
+            com.mojang.blaze3d.systems.RenderSystem.disableBlend();
         }
 
         // All items are already queued; draw the labels as a separate vanilla shaded-text pass.
         graphics.setColor(1.0f, 1.0f, 1.0f, 1.0f);
-        for (int i = 0; i < COUNT; i++) {
-            if (ClientState.bindings().get(i).isEmpty()) {
-                continue;
+        if (locked == null) {
+            for (int i = 0; i < COUNT; i++) {
+                if (ClientState.bindings().get(i).isEmpty()) {
+                    continue;
+                }
+                drawCount(graphics, x, y + i * slot, slot, counts[i]);
             }
-            drawCount(graphics, x, y + i * slot, slot, i);
+        } else if (RadialLock.showsCounts(locked)) {
+            for (int i = 0; i < COUNT; i++) {
+                if (locked.option(i) != null) {
+                    drawCount(graphics, x, y + i * slot, slot, lockedCounts[i]);
+                }
+            }
         }
 
         // Position labels go in the top-right corner of every slot, matching the radial's
@@ -187,9 +231,9 @@ public final class SideBarHud {
      * at all; z=180 is above the item geometry and still visible in that environment. Its queued
      * batch is flushed with blending explicitly enabled in {@link #render}.
      */
-    private static void drawCount(GuiGraphics graphics, int x, int slotY, int slot, int index) {
+    private static void drawCount(GuiGraphics graphics, int x, int slotY, int slot, int total) {
         Minecraft minecraft = Minecraft.getInstance();
-        int total = Math.max(0, counts[index]);
+        total = Math.max(0, total);
         String text = dev.raincatcoco.badinventory.core.CountFormat.compact(total);
         int textWidth = minecraft.font.width(text);
         float scale = dev.raincatcoco.badinventory.core.CountFormat.countScale(slot, textWidth);
@@ -204,12 +248,13 @@ public final class SideBarHud {
     /**
      * One inventory scan per 200ms for all twelve bindings instead of two scans per slot per frame.
      */
-    private static void refreshCache(Minecraft minecraft) {
+    private static void refreshCache(Minecraft minecraft, Radial locked) {
         long now = System.currentTimeMillis();
-        if (now - lastRefreshMs < 200) {
+        if (now - lastRefreshMs < 200 && locked == cachedLocked) {
             return;
         }
         lastRefreshMs = now;
+        cachedLocked = locked;
         Inventory inventory = minecraft.player.getInventory();
         PlayerBindings bindings = ClientState.bindings();
         for (int i = 0; i < COUNT; i++) {
@@ -222,6 +267,16 @@ public final class SideBarHud {
                     local, dev.raincatcoco.badinventory.core.SyncedCounts.get(i),
                     dev.raincatcoco.badinventory.core.SyncedCounts.valid());
             displays[i] = BorrowService.resolveFor(inventory, bindings, i);
+        }
+        if (locked != null) {
+            for (int i = 0; i < COUNT; i++) {
+                RadialOption option = locked.option(i);
+                ItemStack stack = option == null ? null : option.itemStack();
+                lockedCounts[i] = stack == null || stack.isEmpty()
+                        ? 0 : Math.max(0, BorrowService.count(inventory, stack));
+            }
+        } else {
+            java.util.Arrays.fill(lockedCounts, 0);
         }
         if (Boolean.getBoolean("badinventory.devTest")) {
             // Proves whether the client's own copy of a carried backpack has real contents: the

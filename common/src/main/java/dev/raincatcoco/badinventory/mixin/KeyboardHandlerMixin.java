@@ -3,6 +3,7 @@ package dev.raincatcoco.badinventory.mixin;
 import dev.raincatcoco.badinventory.BadInventory;
 import dev.raincatcoco.badinventory.client.ClientState;
 import dev.raincatcoco.badinventory.client.HoverBinder;
+import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.client.jei.HoveredItemBridge;
 import dev.raincatcoco.badinventory.net.SelectSlotPayload;
 import dev.raincatcoco.badinventory.platform.PlatformHolder;
@@ -63,11 +64,16 @@ public class KeyboardHandlerMixin {
             return;
         }
         if (action == GLFW.GLFW_PRESS) {
-            PlatformHolder.get().sendToServer(new SelectSlotPayload(slot));
-            ClientState.selectOptimistically(slot);
-            if (Boolean.getBoolean("badinventory.devTest")) {
+            if (!RadialLock.executeLockedSlot(slot)) {
+                PlatformHolder.get().sendToServer(new SelectSlotPayload(slot));
+                ClientState.selectOptimistically(slot);
+                if (Boolean.getBoolean("badinventory.devTest")) {
+                    dev.raincatcoco.badinventory.BadInventory.LOGGER.info(
+                            "[devTest] masked F{} press (selection sent)", slot + 1);
+                }
+            } else if (Boolean.getBoolean("badinventory.devTest")) {
                 dev.raincatcoco.badinventory.BadInventory.LOGGER.info(
-                        "[devTest] masked F{} press (selection sent)", slot + 1);
+                        "[devTest] masked F{} press (locked radial option executed)", slot + 1);
             }
         }
         // Also swallow release/repeat: vanilla toggles the debug overlay on F3's release path.

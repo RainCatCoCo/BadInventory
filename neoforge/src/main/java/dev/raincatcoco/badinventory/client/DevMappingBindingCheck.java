@@ -94,8 +94,8 @@ public final class DevMappingBindingCheck {
                     "the mapping radial registered the KEY_MAPPING binding interface");
             check(BuiltInRadials.keyMappings().optionCount() == 12
                             && BuiltInRadials.keyMappings().options().stream()
-                            .allMatch(option -> option.type() == RadialOptionType.KEY_MAPPING),
-                    "the mapping radial holds twelve KEY_MAPPING options");
+                            .allMatch(option -> option.type() == RadialOptionType.TEXT),
+                    "the mapping radial displays its twelve mapping options through the TEXT display");
             check(BuiltInRadials.keyMappings().option(0).label().getString().equals("[未绑定]")
                             && BuiltInRadials.keyMappings().option(11).label().getString().equals("[未绑定]"),
                     "unbound mapping slots display [未绑定] instead of an item");

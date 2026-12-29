@@ -46,7 +46,7 @@ public final class RadialGroup {
     public Radial registerRadial(ResourceLocation id, Component title, List<RadialOption> options,
                                  RadialBindingType bindingType, RadialSelectionType selectionType) {
         return registerRadial(id, title, options, bindingType, selectionType,
-                RadialPresentation.SLOT);
+                RadialPresentation.SLOT, true);
     }
 
     /** Register a radial that explicitly selects its selected-option executor and presentation. */
@@ -54,7 +54,30 @@ public final class RadialGroup {
                                  RadialBindingType bindingType, RadialSelectionType selectionType,
                                  RadialPresentation presentation) {
         return RadialApi.registerRadial(this, id, title, options, bindingType, selectionType,
-                presentation);
+                presentation, true);
+    }
+
+    /**
+     * Register a radial that is (not) editable by the player. A non-editable radial must define
+     * every one of the twelve options itself; it keeps the default {@code SLOT} presentation.
+     */
+    public Radial registerRadial(ResourceLocation id, Component title, List<RadialOption> options,
+                                 RadialBindingType bindingType, RadialSelectionType selectionType,
+                                 boolean editable) {
+        return RadialApi.registerRadial(this, id, title, options, bindingType, selectionType,
+                RadialPresentation.SLOT, editable);
+    }
+
+    /**
+     * Register a radial with an explicit presentation and player-editability flag. When
+     * {@code editable} is false the player cannot open its binding interface or change its
+     * options, and the registering mod must supply all twelve options.
+     */
+    public Radial registerRadial(ResourceLocation id, Component title, List<RadialOption> options,
+                                 RadialBindingType bindingType, RadialSelectionType selectionType,
+                                 RadialPresentation presentation, boolean editable) {
+        return RadialApi.registerRadial(this, id, title, options, bindingType, selectionType,
+                presentation, editable);
     }
 
     void addRadial(Radial radial) {

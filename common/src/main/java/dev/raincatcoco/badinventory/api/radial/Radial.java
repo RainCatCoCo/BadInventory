@@ -14,10 +14,11 @@ public final class Radial {
     private final RadialBindingType bindingType;
     private final RadialPresentation presentation;
     private final RadialSelectionType selectionType;
+    private final boolean editable;
 
     Radial(RadialGroup group, ResourceLocation id, Component title, List<RadialOption> options,
            RadialBindingType bindingType, RadialPresentation presentation,
-           RadialSelectionType selectionType) {
+           RadialSelectionType selectionType, boolean editable) {
         this.group = group;
         this.id = id;
         this.title = title;
@@ -25,6 +26,7 @@ public final class Radial {
         this.bindingType = bindingType;
         this.presentation = presentation;
         this.selectionType = selectionType;
+        this.editable = editable;
     }
 
     public RadialGroup group() {
@@ -51,6 +53,15 @@ public final class Radial {
 
     public RadialPresentation presentation() {
         return this.presentation;
+    }
+
+    /**
+     * Whether the player may edit this radial's options (open its binding interface, bind, clear).
+     * A non-editable radial must define every one of the twelve options; its contents and
+     * selected-option executor belong to the registering mod.
+     */
+    public boolean editable() {
+        return this.editable;
     }
 
     /** The registered method that executes this radial when an option is selected. */

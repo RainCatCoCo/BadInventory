@@ -1,5 +1,6 @@
 package dev.raincatcoco.badinventory.client;
 
+import dev.raincatcoco.badinventory.api.radial.Radial;
 import dev.raincatcoco.badinventory.core.BindingAccess;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
 import net.minecraft.core.HolderLookup;
@@ -10,6 +11,11 @@ public final class ClientState {
     private static boolean barAvailable;
     private static boolean armed;
     private static int revision = -1;
+    /**
+     * The radial whose content the side bar currently shows, or null for the default item-slot
+     * bindings. This is a client-session choice (cleared on join/disconnect), not server state.
+     */
+    private static Radial lockedRadial;
 
     private ClientState() {
     }
@@ -33,6 +39,14 @@ public final class ClientState {
 
     public static int selected() {
         return BindingAccess.clientBindings().selected();
+    }
+
+    public static Radial lockedRadial() {
+        return lockedRadial;
+    }
+
+    public static void setLockedRadial(Radial radial) {
+        lockedRadial = radial;
     }
 
     public static PlayerBindings bindings() {
@@ -65,6 +79,7 @@ public final class ClientState {
         barAvailable = false;
         armed = false;
         revision = -1;
+        lockedRadial = null;
         BindingAccess.setClientBindings(new PlayerBindings());
     }
 }

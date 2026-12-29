@@ -85,7 +85,7 @@ public final class RadialApi {
                                         RadialBindingType bindingType,
                                         RadialSelectionType selectionType) {
         return registerRadial(groupId, id, title, options, bindingType, selectionType,
-                RadialPresentation.SLOT);
+                RadialPresentation.SLOT, true);
     }
 
     /** Convenience form with an explicit selected-option executor and presentation preset. */
@@ -94,6 +94,33 @@ public final class RadialApi {
                                         RadialBindingType bindingType,
                                         RadialSelectionType selectionType,
                                         RadialPresentation presentation) {
+        return registerRadial(groupId, id, title, options, bindingType, selectionType,
+                presentation, true);
+    }
+
+    /**
+     * Convenience form with an explicit player-editability flag and the default {@code SLOT}
+     * presentation. A non-editable radial must supply all twelve options.
+     */
+    public static Radial registerRadial(ResourceLocation groupId, ResourceLocation id,
+                                        Component title, List<RadialOption> options,
+                                        RadialBindingType bindingType,
+                                        RadialSelectionType selectionType,
+                                        boolean editable) {
+        return registerRadial(groupId, id, title, options, bindingType, selectionType,
+                RadialPresentation.SLOT, editable);
+    }
+
+    /**
+     * Convenience form with an explicit presentation and player-editability flag. A radial is
+     * editable by default; when {@code editable} is false the player cannot open its binding
+     * interface or change its options, and the registering mod must supply all twelve options.
+     */
+    public static Radial registerRadial(ResourceLocation groupId, ResourceLocation id,
+                                        Component title, List<RadialOption> options,
+                                        RadialBindingType bindingType,
+                                        RadialSelectionType selectionType,
+                                        RadialPresentation presentation, boolean editable) {
         synchronized (RadialApi.class) {
             RadialGroup group = GROUPS.get(groupId);
             if (group == null) {
@@ -101,7 +128,7 @@ public final class RadialApi {
                         "Radial group is not registered; call RadialApi.registerGroup first: " + groupId);
             }
             return registerRadial(group, id, title, options, bindingType, selectionType,
-                    presentation);
+                    presentation, editable);
         }
     }
 
@@ -111,7 +138,7 @@ public final class RadialApi {
                                                      RadialBindingType bindingType,
                                                      RadialSelectionType selectionType) {
         return registerRadial(group, id, title, options, bindingType, selectionType,
-                RadialPresentation.SLOT);
+                RadialPresentation.SLOT, true);
     }
 
     /** Register a radial in a registered group with an explicit visual presentation preset. */
@@ -120,6 +147,30 @@ public final class RadialApi {
                                                      RadialBindingType bindingType,
                                                      RadialSelectionType selectionType,
                                                      RadialPresentation presentation) {
+        return registerRadial(group, id, title, options, bindingType, selectionType,
+                presentation, true);
+    }
+
+    /** Register a radial in a registered group that is (not) editable by the player. */
+    public static synchronized Radial registerRadial(RadialGroup group, ResourceLocation id,
+                                                     Component title, List<RadialOption> options,
+                                                     RadialBindingType bindingType,
+                                                     RadialSelectionType selectionType,
+                                                     boolean editable) {
+        return registerRadial(group, id, title, options, bindingType, selectionType,
+                RadialPresentation.SLOT, editable);
+    }
+
+    /**
+     * Register a radial in a registered group with an explicit presentation and editability.
+     * A non-editable radial must define every one of the {@link #MAX_OPTIONS} options.
+     */
+    public static synchronized Radial registerRadial(RadialGroup group, ResourceLocation id,
+                                                     Component title, List<RadialOption> options,
+                                                     RadialBindingType bindingType,
+                                                     RadialSelectionType selectionType,
+                                                     RadialPresentation presentation,
+                                                     boolean editable) {
         Objects.requireNonNull(group, "group");
         if (GROUPS.get(group.id()) != group || !group.isRegistered()) {
             throw new IllegalStateException(
@@ -149,11 +200,16 @@ public final class RadialApi {
             throw new IllegalArgumentException(
                     "A radial needs 1.." + MAX_OPTIONS + " options, got " + options.size());
         }
+        if (!editable && options.size() != MAX_OPTIONS) {
+            throw new IllegalArgumentException(
+                    "A non-editable radial must define all " + MAX_OPTIONS
+                            + " options, got " + options.size());
+        }
         for (RadialOption option : options) {
             Objects.requireNonNull(option, "options must not contain null");
         }
         Radial radial = new Radial(group, id, title, options, bindingType, presentation,
-                selectionType);
+                selectionType, editable);
         group.addRadial(radial);
         return radial;
     }
