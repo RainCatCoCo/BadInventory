@@ -18,7 +18,7 @@
 - **GitHub Release 只发布成品文件（可安装的成品 jar），不再把源码包作为 Release 附件发布。**
 - 源码不单独发布为 Release 文件，而是保存在仓库中：
   - 当前可读的源码目录：`common/src/main/java`、`common/src/main/resources`、`fabric/src/`、`neoforge/src/`、`buildSrc/src/`、根目录构建脚本。
-  - 每个已发布版本都有对应 tag（例如 `v0.1.0beta`、`v0.1.1beta`）；用 `git checkout v0.1.1beta` 或 GitHub 的 tag 页面可查看该版本的完整源码。
+  - 每个已发布版本都有对应 tag（例如 `v0.1.0beta`、`v0.1.1beta`、`v0.1.2beta`）；用 `git checkout v0.1.2beta` 或 GitHub 的 tag 页面可查看该版本的完整源码。
   - 每个版本的源码包仍保留在仓库的 `libs/` 中：`libs/<loader>/<libs-version>/<version>/source/*-sources.jar`。这是源码归档，不是可加载的模组。
 - `dev` 版本不上传、不发布；公开仓库只保留经确认发布的非 dev 版本和对应源码。
 
