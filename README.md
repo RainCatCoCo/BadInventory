@@ -2,6 +2,8 @@
 
 Bad Inventory 是一个面向 **Minecraft 1.21.1** 的模组，为屏幕左侧增加一列 **12 格侧边快捷栏**。侧栏不存放物品，只保存对主背包中物品的引用（绑定）；选中后直接把对应的真实物品堆作为主手使用，原版快捷栏的内容与显示保持不变。
 
+> 想了解仓库目录、源码位置、版本产物和 Release 规则？请阅读 [仓库说明](REPOSITORY.md)。
+
 - 当前版本：`0.1.1beta`
 - Minecraft：`1.21.1`
 - 加载器：Fabric Loader `0.20.1` / NeoForge `21.1.248–21.1.268`（开发基线 `21.1.268`）
@@ -25,7 +27,7 @@ Bad Inventory 是一个面向 **Minecraft 1.21.1** 的模组，为屏幕左侧�
    - Fabric：`badinventory-fabric-1.21.1-<版本>.jar`（还需要同版本的 Fabric API）
    - NeoForge：`badinventory-neoforge-1.21.1-<版本>.jar`
 2. 把 jar 放进游戏的 `mods/` 目录。模组需要服务端与客户端都安装；服务端未安装时会降级为只读。
-3. **不要安装带 `-sources` 的源码包**；它不是可加载的模组。源码包只放在各版本的 `source/` 子目录中备查。
+3. **Releases 只发布可安装的成品 jar，不提供源码包下载。** 源码位于仓库的 `common/src/`、`fabric/src/`、`neoforge/src/` 等目录，也可查看 `libs/.../<版本>/source/` 中的 `-sources.jar`；源码包不是可加载的模组，不要放进 `mods/`。详见 [仓库说明](REPOSITORY.md)。
 
 当前版本的 jar 也保存在仓库的 `libs/` 中（每个版本目录根下是成品 jar，`source/` 子目录下是源码包）。
 
