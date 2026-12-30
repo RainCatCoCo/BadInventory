@@ -44,11 +44,23 @@ public abstract class LivingEntityMixin {
         // The selected binding can still be non-empty after its last real item was consumed. Do not
         // ask BorrowService for a replacement here: when nothing is left it returns EMPTY, and that
         // used to let vanilla write the EMPTY/product stack into the real selected hotbar slot.
-        if (!stack.isEmpty()) {
-            if (stack != borrowed) {
-                if (!player.getInventory().add(stack)) {
-                    player.drop(stack, false);
-                }
+        if (!stack.isEmpty() && stack != borrowed) {
+            ItemStack reference = bindings.get(selected);
+            if (!borrowed.isEmpty() && stack.is(borrowed.getItem())
+                    && stack.getCount() <= borrowed.getCount()) {
+                // The same borrowed stack came back as another object (for example a use that
+                // copied before returning, or a non-consuming use). Mirror its count/components
+                // into the live borrowed stack instead of adding it as a second stack - otherwise
+                // a non-consuming use would create a fake item in the inventory.
+                borrowed.setCount(stack.getCount());
+                borrowed.applyComponents(stack.getComponentsPatch());
+            } else if (borrowed.isEmpty()
+                    && ItemStack.isSameItemSameComponents(stack, reference)) {
+                // The real borrowed stack is already gone. A same-item write-back is not a use
+                // product, so adding it would again create an item out of nothing.
+            } else if (!player.getInventory().add(stack)) {
+                // A genuine product (bucket, bottle, bowl ...) goes to the inventory as before.
+                player.drop(stack, false);
             }
         }
         ci.cancel();

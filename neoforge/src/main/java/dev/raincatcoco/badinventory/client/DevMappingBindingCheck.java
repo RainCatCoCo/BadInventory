@@ -308,6 +308,15 @@ public final class DevMappingBindingCheck {
                     "the dead-zone copy uses the same wrapping and normal font size");
             check(deadZoneLines.get(deadZoneLines.size() - 1).endsWith("..."),
                     "an overlong dead-zone slot info is ellipsized after wrapping");
+            String functionName = BuiltInRadials.keyMappings().option(0).label().getString();
+            String firstDeadZoneCore = deadZoneLines.get(0).endsWith("...")
+                    ? deadZoneLines.get(0).substring(0, deadZoneLines.get(0).length() - 3)
+                    : deadZoneLines.get(0);
+            check(functionName.startsWith(firstDeadZoneCore)
+                            && deadZoneLines.stream().noneMatch(line ->
+                            line.contains(Component.translatable(longMapping.getCategory()).getString())),
+                    "a mapping-wheel centre is based on the wheel type: the mapping function name,"
+                            + " not the category/labelLines");
             double[] numberCenter = radial.devSectorNumberCenter(0);
             double numberDx = numberCenter[0] - radial.width / 2.0;
             double numberDy = numberCenter[1] - radial.height / 2.0;

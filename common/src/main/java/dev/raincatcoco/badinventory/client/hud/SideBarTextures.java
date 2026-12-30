@@ -92,6 +92,11 @@ public final class SideBarTextures {
         return resolve(location -> resources.getResource(location).isPresent());
     }
 
+    /** Vanilla sprites only: the settings' resource-pack application toggle was switched off. */
+    public static Selection resolveVanilla() {
+        return new Selection(SidebarStyle.VANILLA, false, false);
+    }
+
     /** Pure selection table, separated from the resource manager so every priority pair is testable. */
     static Selection resolve(Predicate<ResourceLocation> exists) {
         boolean x1 = exists.test(SIDE_HOTBAR_X1);

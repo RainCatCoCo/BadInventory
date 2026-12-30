@@ -34,6 +34,9 @@ public class BadInventoryFabric implements ModInitializer {
         PayloadTypeRegistry.playC2S().register(ClearSlotPayload.ID, ClearSlotPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(ClearAllPayload.ID, ClearAllPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(ClearSelectionPayload.ID, ClearSelectionPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(
+                dev.raincatcoco.badinventory.net.PrioritySettingsPayload.ID,
+                dev.raincatcoco.badinventory.net.PrioritySettingsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(BarAvailablePayload.ID, BarAvailablePayload.CODEC);
         PayloadTypeRegistry.playS2C().register(BindingsSyncPayload.ID, BindingsSyncPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(SideBarCountsPayload.ID, SideBarCountsPayload.CODEC);
@@ -53,6 +56,11 @@ public class BadInventoryFabric implements ModInitializer {
                 context.server().execute(() -> ServerHandlers.onClearSelection(context.player())));
         ServerPlayNetworking.registerGlobalReceiver(BindItemPayload.ID, (payload, context) ->
                 context.server().execute(() -> ServerHandlers.onBindItem(context.player(), payload.sideIndex(), payload.stack())));
+        ServerPlayNetworking.registerGlobalReceiver(
+                dev.raincatcoco.badinventory.net.PrioritySettingsPayload.ID, (payload, context) ->
+                        context.server().execute(() ->
+                                dev.raincatcoco.badinventory.client.settings.PrioritySettingsSync
+                                        .applyFromClient(payload.json())));
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (Boolean.getBoolean("badinventory.devTest")) {

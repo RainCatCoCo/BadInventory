@@ -10,7 +10,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Loads {@code assets/badinventory/gui/radial.json} from the active resource-pack stack.
@@ -80,6 +82,71 @@ public final class RadialStyleLoader {
             BadInventory.LOGGER.warn("Could not read radial style {}; using defaults",
                     resource.get().sourcePackId(), failure);
             return RadialStyle.DEFAULT;
+        }
+    }
+
+    /**
+     * Names of the style fields explicitly supplied by the active resource-pack JSON. Used by the
+     * settings screen to lock exactly the values a pack really determines; fields the pack omits
+     * stay user-editable. Values are {@code wheel.background}, {@code wheel.opacity},
+     * {@code wheel.outline}, {@code wheel.outlineWidth}, {@code wheel.outlineColor}, the matching
+     * {@code selection.*} names, and {@code pattern}.
+     */
+    public static Set<String> providedFields(ResourceManager resources) {
+        Optional<Resource> resource = resources.getResource(STYLE);
+        if (resource.isEmpty()) {
+            resource = resources.getResource(STYLE_TEXTURE_PATH);
+        }
+        if (resource.isEmpty()) {
+            return Set.of();
+        }
+        try (InputStreamReader reader = new InputStreamReader(resource.get().open(), StandardCharsets.UTF_8)) {
+            JsonElement parsed = JsonParser.parseReader(reader);
+            if (!parsed.isJsonObject()) {
+                return Set.of();
+            }
+            JsonObject root = parsed.getAsJsonObject();
+            Set<String> fields = new HashSet<>();
+            collectLayerFields(root, "wheel", fields);
+            collectLayerFields(root, "selection", fields);
+            if (root.has("pattern") || root.has("usePattern") || root.has("patternTexture")
+                    || root.has("patternOpacity")) {
+                fields.add("pattern");
+            }
+            return Set.copyOf(fields);
+        } catch (Exception ignored) {
+            return Set.of();
+        }
+    }
+
+    private static void collectLayerFields(JsonObject root, String name, Set<String> fields) {
+        if (!root.has(name) || !root.get(name).isJsonObject()) {
+            return;
+        }
+        JsonObject layer = root.getAsJsonObject(name);
+        if (firstString(layer, "background", "backgroundColor", "color") != null) {
+            fields.add(name + ".background");
+        }
+        if (layer.has("opacity")) {
+            fields.add(name + ".opacity");
+        }
+        if (layer.has("outline")) {
+            fields.add(name + ".outline");
+            if (layer.get("outline").isJsonObject()) {
+                JsonObject outline = layer.getAsJsonObject("outline");
+                if (outline.has("width")) {
+                    fields.add(name + ".outlineWidth");
+                }
+                if (outline.has("color")) {
+                    fields.add(name + ".outlineColor");
+                }
+            }
+        }
+        if (layer.has("outlineWidth")) {
+            fields.add(name + ".outlineWidth");
+        }
+        if (layer.has("outlineColor")) {
+            fields.add(name + ".outlineColor");
         }
     }
 

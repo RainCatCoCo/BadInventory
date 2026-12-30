@@ -2,6 +2,7 @@ package dev.raincatcoco.badinventory.mixin;
 
 import dev.raincatcoco.badinventory.BadInventory;
 import dev.raincatcoco.badinventory.client.ClientState;
+import dev.raincatcoco.badinventory.client.ClientInputSettings;
 import dev.raincatcoco.badinventory.client.HoverBinder;
 import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.client.jei.HoveredItemBridge;
@@ -28,6 +29,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(KeyboardHandler.class)
 public class KeyboardHandlerMixin {
+    /** Pressed slot-key main codes; releases stay swallowed even if combo modifiers release first. */
+    private static final java.util.Set<Integer> badinventory$activeSlotKeys = new java.util.HashSet<>();
+
     /**
      * Remembers when the toggle key physically went down. The tap window (and the moment the
      * radial is revealed) is timed from this press, so a late client tick cannot stretch it
@@ -39,12 +43,11 @@ public class KeyboardHandlerMixin {
         if (action != GLFW.GLFW_PRESS) {
             return;
         }
-        net.minecraft.client.KeyMapping toggle = dev.raincatcoco.badinventory.client.Keybinds.toggle();
-        if (toggle == null) {
+        if (dev.raincatcoco.badinventory.client.Keybinds.toggle() == null) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen == null && toggle.matches(key, scancode)) {
+        if (minecraft.screen == null && ClientInputSettings.isToggleKey(key, scancode, modifiers)) {
             dev.raincatcoco.badinventory.client.ClientLoop.onToggleKeyPress(minecraft);
         }
     }
@@ -52,18 +55,20 @@ public class KeyboardHandlerMixin {
     @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void badinventory$maskFunctionKeys(long window, int key, int scancode, int action, int modifiers,
                                                CallbackInfo ci) {
-        if (!ClientState.isArmed()) {
+        boolean tracked = badinventory$activeSlotKeys.contains(key);
+        if (!ClientState.isArmed() && !tracked) {
             return;
         }
-        int slot = key - GLFW.GLFW_KEY_F1;
-        if (slot < 0 || slot >= 12) {
+        int slot = ClientInputSettings.slotForKey(key, modifiers);
+        if (slot < 0 && !tracked) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen != null) {
             return;
         }
-        if (action == GLFW.GLFW_PRESS) {
+        if (action == GLFW.GLFW_PRESS && !tracked) {
+            badinventory$activeSlotKeys.add(key);
             if (!RadialLock.executeLockedSlot(slot)) {
                 PlatformHolder.get().sendToServer(new SelectSlotPayload(slot));
                 ClientState.selectOptimistically(slot);
@@ -75,6 +80,9 @@ public class KeyboardHandlerMixin {
                 dev.raincatcoco.badinventory.BadInventory.LOGGER.info(
                         "[devTest] masked F{} press (locked radial option executed)", slot + 1);
             }
+        }
+        if (action == GLFW.GLFW_RELEASE) {
+            badinventory$activeSlotKeys.remove(key);
         }
         // Also swallow release/repeat: vanilla toggles the debug overlay on F3's release path.
         ci.cancel();
@@ -91,12 +99,10 @@ public class KeyboardHandlerMixin {
         if (minecraft.screen == null) {
             return;
         }
-        boolean shift = (modifiers & GLFW.GLFW_MOD_SHIFT) != 0;
-
         // Recipe viewer hover wins over the slot under the cursor: the player is pointing at the
         // JEI list, and the slot behind it is not what they mean.
-        int jeiSlot = key - GLFW.GLFW_KEY_F1;
-        if (!shift && jeiSlot >= 0 && jeiSlot < 12) {
+        int jeiSlot = ClientInputSettings.slotForKey(key, modifiers);
+        if (jeiSlot >= 0 && jeiSlot < 12) {
             ItemStack hovered = HoveredItemBridge.hovered();
             if (!hovered.isEmpty()) {
                 HoverBinder.bind(jeiSlot, hovered, "JEI");
@@ -105,11 +111,11 @@ public class KeyboardHandlerMixin {
             }
         }
 
-        if (shift || !minecraft.options.keyScreenshot.matches(key, scancode)) {
+        if (jeiSlot < 0 || !minecraft.options.keyScreenshot.matches(key, scancode)) {
             return;
         }
         if (minecraft.screen instanceof AbstractContainerScreen<?> container) {
-            HoverBinder.tryBind(((HoveredSlotAccessor) container).badinventory$hoveredSlot(), key);
+            HoverBinder.tryBind(((HoveredSlotAccessor) container).badinventory$hoveredSlot(), key, modifiers);
         }
         if (Boolean.getBoolean("badinventory.devTest")) {
             BadInventory.LOGGER.info(

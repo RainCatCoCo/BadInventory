@@ -1,6 +1,7 @@
 package dev.raincatcoco.badinventory.core;
 
 import dev.raincatcoco.badinventory.api.InventoryMergeApi;
+import dev.raincatcoco.badinventory.api.InventoryMergeConfig;
 import dev.raincatcoco.badinventory.api.LocalInventorySource;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -9,12 +10,11 @@ import net.minecraft.world.item.ItemStack;
 /**
  * Resolves which real inventory stack should act as the player's main hand.
  *
- * <p>Fixed source-tier order: vanilla inventory first, then local sources (ascending configured
- * priority, registration order on ties), then remote token sources. Lower tiers are only consulted
- * when higher tiers cannot supply the item. Within vanilla inventory, fewest items first and ties
- * broken by the higher slot index; within a local source, the fewest-items stack is chosen. The
- * returned stack is the live object stored in the source, so vanilla consumption, durability and
- * enchantments apply to it directly.</p>
+ * <p>The three tiers (vanilla inventory, local sources, remote token sources) follow the player's
+ * configurable tier priorities; default order is vanilla, local, remote, with lower values first.
+ * Inside a tier, vanilla picks the fewest-items stack (ties: higher slot index), local sources
+ * use ascending source priority, and a remote source supplies its first token. The returned stack
+ * is live so vanilla consumption, durability and enchantments apply directly.</p>
  */
 public final class BorrowService {
     private BorrowService() {
@@ -33,20 +33,30 @@ public final class BorrowService {
         if (!player.level().isClientSide()) {
             InventoryMergeApi.flushLocal(player.getInventory());
         }
-        ItemStack borrowed = findBest(player.getInventory(), reference);
-        if (!borrowed.isEmpty()) {
-            bindings.markBorrowed(selected, bindings.revision());
-            return borrowed;
-        }
-        // The vanilla inventory and the backpack are exhausted: a remote store (an ME network) may
-        // still hand out a stack of its own, which goes straight into the hand - nothing is pulled
-        // into the inventory first.
-        if (!player.level().isClientSide()) {
+        Candidate candidate = findBestCandidate(player.getInventory(), reference);
+        boolean remoteFirst = candidate == null
+                || InventoryMergeConfig.tierBefore(InventoryMergeConfig.TIER_REMOTE, candidate.tier);
+        // A remote store (an ME network) may hand out a token straight into the hand. It is tried
+        // first only when the player's tier order puts remote above the best local candidate.
+        if (!player.level().isClientSide() && remoteFirst) {
             ItemStack remote = InventoryMergeApi.remoteHand(player, reference);
             if (!remote.isEmpty()) {
                 bindings.markBorrowed(selected, bindings.revision());
                 return remote;
             }
+        }
+        if (candidate != null) {
+            if (player.level().isClientSide() && clientNeedsIdentityProxy(candidate, player.isCreative())) {
+                // Remote supply and hidden local sources are server-only. The server may choose
+                // one of them even though this client found a lower-tier visible stack, so hand
+                // out the bound identity copy instead of the local inventory stack. Otherwise
+                // client-side use/render would act on the inventory item while the server
+                // consumes the higher-priority source.
+                bindings.markBorrowed(selected, bindings.revision());
+                return reference.copyWithCount(1);
+            }
+            bindings.markBorrowed(selected, bindings.revision());
+            return candidate.stack;
         }
         // The client cannot look inside a backpack, so right after joining a world its own scan finds
         // nothing even though the server knows the player owns the item. Trust the synced count and
@@ -70,7 +80,41 @@ public final class BorrowService {
         if (reference.isEmpty()) {
             return ItemStack.EMPTY;
         }
-        return findBest(inventory, reference);
+        Candidate candidate = findBestCandidate(inventory, reference);
+        if (candidate == null) {
+            return ItemStack.EMPTY;
+        }
+        // Same tier-order rule as resolve(): HUD/radial display must not resolve to a lower-tier
+        // visible stack when the player put an opaque local/remote source ahead of it.
+        if (clientNeedsIdentityProxy(candidate,
+                inventory.player != null && inventory.player.isCreative())) {
+            return reference.copyWithCount(1);
+        }
+        return candidate.stack;
+    }
+
+    /**
+     * Whether a client-visible candidate must be replaced by the bound identity copy because the
+     * server may resolve the same slot from a source the client cannot inspect:
+     *
+     * <ul>
+     *   <li>local sources (worn backpacks) and remote stores (ME) are not readable on the client;</li>
+     *   <li>any non-vanilla candidate can also come from a different local/remote source order;</li>
+     *   <li>if local or remote ranks ahead of vanilla, a visible vanilla candidate is only the
+     *       server's fallback when those higher tiers have no matching stock.</li>
+     * </ul>
+     *
+     * A plain vanilla candidate with the default vanilla-first order keeps returning the live
+     * inventory stack, preserving the original client prediction path.
+     */
+    private static boolean clientNeedsIdentityProxy(Candidate candidate, boolean creative) {
+        if (!InventoryMergeConfig.TIER_VANILLA.equals(candidate.tier)) {
+            return true;
+        }
+        return InventoryMergeConfig.tierBefore(InventoryMergeConfig.TIER_LOCAL,
+                InventoryMergeConfig.TIER_VANILLA)
+                || (!creative && InventoryMergeConfig.tierBefore(InventoryMergeConfig.TIER_REMOTE,
+                InventoryMergeConfig.TIER_VANILLA));
     }
 
     /** Client-side variant of {@link #count} that respects instance-bound tools. */
@@ -83,6 +127,30 @@ public final class BorrowService {
     }
 
     public static ItemStack findBest(Inventory inventory, ItemStack reference) {
+        Candidate candidate = findBestCandidate(inventory, reference);
+        return candidate == null ? ItemStack.EMPTY : candidate.stack;
+    }
+
+    private record Candidate(ItemStack stack, String tier) {
+    }
+
+    private static Candidate findBestCandidate(Inventory inventory, ItemStack reference) {
+        Candidate best = null;
+        ItemStack vanilla = bestVanilla(inventory, reference);
+        if (!vanilla.isEmpty()) {
+            best = new Candidate(vanilla, InventoryMergeConfig.TIER_VANILLA);
+        }
+        ItemStack local = bestLocal(inventory, reference);
+        if (!local.isEmpty()) {
+            Candidate candidate = new Candidate(local, InventoryMergeConfig.TIER_LOCAL);
+            if (best == null || InventoryMergeConfig.tierBefore(candidate.tier, best.tier)) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private static ItemStack bestVanilla(Inventory inventory, ItemStack reference) {
         ItemStack best = ItemStack.EMPTY;
         int bestSlot = -1;
         for (int i = 0; i < 36; i++) {
@@ -97,10 +165,13 @@ public final class BorrowService {
                 bestSlot = i;
             }
         }
-        // Fixed tier order: a vanilla stack always beats extra storage, regardless of stack size.
         if (!best.isEmpty()) {
             return best;
         }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack bestLocal(Inventory inventory, ItemStack reference) {
         // Local sources are consulted in ascending priority (smaller number = higher priority).
         // The first applicable source that has a matching live stack wins outright; only remote
         // token sources (handled by resolve) come after every local source.

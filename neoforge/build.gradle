@@ -90,6 +90,12 @@ neoForge {
             if (project.hasProperty('noscript')) {
                 systemProperty 'badinventory.devNoScript', 'true'
             }
+            if (project.hasProperty('fresh')) {
+                systemProperty 'badinventory.devFresh', 'true'
+            }
+            if (project.hasProperty('settings')) {
+                systemProperty 'badinventory.devSettings', 'true'
+            }
             if (project.hasProperty('picker')) {
                 systemProperty 'badinventory.devPicker', 'true'
             }

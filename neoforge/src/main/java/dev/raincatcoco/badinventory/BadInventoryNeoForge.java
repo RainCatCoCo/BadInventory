@@ -11,6 +11,7 @@ import dev.raincatcoco.badinventory.net.ClearSelectionPayload;
 import dev.raincatcoco.badinventory.net.ClearSlotPayload;
 import dev.raincatcoco.badinventory.net.ClientHandlers;
 import dev.raincatcoco.badinventory.net.HelloPayload;
+import dev.raincatcoco.badinventory.net.PrioritySettingsPayload;
 import dev.raincatcoco.badinventory.net.SideBarCountsPayload;
 import dev.raincatcoco.badinventory.net.SelectSlotPayload;
 import dev.raincatcoco.badinventory.net.ServerHandlers;
@@ -65,6 +66,10 @@ public class BadInventoryNeoForge {
                 (payload, context) -> context.enqueueWork(() -> ServerHandlers.onClearAll((ServerPlayer) context.player())));
         registrar.playToServer(ClearSelectionPayload.ID, ClearSelectionPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> ServerHandlers.onClearSelection((ServerPlayer) context.player())));
+        registrar.playToServer(PrioritySettingsPayload.ID, PrioritySettingsPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() ->
+                        dev.raincatcoco.badinventory.client.settings.PrioritySettingsSync
+                                .applyFromClient(payload.json())));
         registrar.playToClient(SideBarCountsPayload.ID, SideBarCountsPayload.CODEC,
                 (payload, context) -> ClientHandlers.onSideBarCounts(payload.counts()));
         registrar.playToClient(BarAvailablePayload.ID, BarAvailablePayload.CODEC,

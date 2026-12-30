@@ -3,11 +3,14 @@ package dev.raincatcoco.badinventory.client.hud;
 import dev.raincatcoco.badinventory.api.radial.Radial;
 import dev.raincatcoco.badinventory.api.radial.RadialOption;
 import dev.raincatcoco.badinventory.client.ClientConfig;
+import dev.raincatcoco.badinventory.client.ClientInputSettings;
 import dev.raincatcoco.badinventory.client.ClientState;
 import dev.raincatcoco.badinventory.client.radial.BuiltInRadials;
 import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.core.BorrowService;
+import dev.raincatcoco.badinventory.core.CountFormat;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
+import dev.raincatcoco.badinventory.client.settings.WheelStyleSettings;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -102,7 +105,7 @@ public final class SideBarHud {
         int x = MARGIN;
         int slot = slotSize(graphics.guiHeight());
         int y = columnTop(graphics.guiHeight(), slot);
-        SideBarTextures.Selection textures = SideBarTextures.resolve(minecraft.getResourceManager());
+        SideBarTextures.Selection textures = WheelStyleSettings.sidebarTextures(minecraft.getResourceManager());
 
         graphics.setColor(1.0f, 1.0f, 1.0f, 1.0f);
         // Scope blending to the slot sprites, the same way vanilla's renderItemHotbar does:
@@ -191,9 +194,12 @@ public final class SideBarHud {
         }
     }
 
-    /** The complete label for one side slot: its number, with an F prefix while armed. */
-    static String slotLabel(int index, boolean armed) {
-        return (armed ? "F" : "") + (index + 1);
+    /**
+     * Armed slots show the actual configured key name at the left edge; idle slots keep their
+     * right-aligned slot number (the old hard-coded "F" prefix is gone).
+     */
+    public static String slotLabel(int index, boolean armed) {
+        return armed ? ClientInputSettings.slotPrompt(index) : String.valueOf(index + 1);
     }
 
     /**
@@ -213,8 +219,10 @@ public final class SideBarHud {
                                       int slotPx, int index, boolean armed) {
         String text = slotLabel(index, armed);
         int textWidth = minecraft.font.width(text);
-        float scale = slotLabelScale(slotPx, textWidth);
-        float drawX = slotX + slotPx - 2 - textWidth * scale;
+        float scale = armed
+                ? CountFormat.countScale(slotPx, textWidth)
+                : slotLabelScale(slotPx, textWidth);
+        float drawX = armed ? slotX + 2 : slotX + slotPx - 2 - textWidth * scale;
         float drawY = slotY + 2.0f;
         graphics.pose().pushPose();
         graphics.pose().translate(drawX, drawY, 180.0f);

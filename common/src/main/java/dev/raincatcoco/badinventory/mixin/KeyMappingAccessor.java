@@ -10,6 +10,9 @@ public interface KeyMappingAccessor {
     @Accessor("key")
     com.mojang.blaze3d.platform.InputConstants.Key badinventory$key();
 
+    @Accessor("key")
+    void badinventory$setKey(com.mojang.blaze3d.platform.InputConstants.Key key);
+
     @Accessor("clickCount")
     int badinventory$clickCount();
 

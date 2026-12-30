@@ -12,26 +12,34 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Priority configuration for registered inventory-merge sources ({@code badinventory-merge.json}).
+ * Player-facing priority overrides for inventory-merge sources ({@code badinventory-merge.json}).
  *
- * <p>The file has two maps, {@code local} and {@code remote}, keyed by {@link
- * InventoryMergeSource#id()}. Smaller numbers win within the same mode. The built-in sources use
- * the reserved ids {@code sophisticatedbackpacks} and {@code me} at fixed priority 0; every other
- * source may only use priority 1 or higher. Priorities never cross the fixed tier order
- * inventory &gt; local &gt; remote.</p>
- *
- * <p>The file is loaded lazily on the first registration. Call {@link InventoryMergeApi#reloadConfig()}
- * (or restart) after editing it by hand to apply changed values to already-registered sources.</p>
+ * <p>The priority passed to the Java API remains the immutable <em>default</em> for a source.
+ * This file stores only player overrides; a missing entry falls back to the API default. The
+ * three tier priorities ({@code vanilla}, {@code local}, {@code remote}) default to 0, 1, 2 and
+ * smaller numbers win; equal tier priorities keep that same vanilla &gt; local &gt; remote order.
+ * Inside one tier, sources are ordered by the same player override/default rule and then
+ * registration order.</p>
  */
 public final class InventoryMergeConfig {
     public static final String FILE_NAME = "badinventory-merge.json";
+    public static final String TIER_VANILLA = "vanilla";
+    public static final String TIER_LOCAL = "local";
+    public static final String TIER_REMOTE = "remote";
+    public static final List<String> TIERS = List.of(TIER_VANILLA, TIER_LOCAL, TIER_REMOTE);
+    public static final int DEFAULT_VANILLA_TIER = 0;
+    public static final int DEFAULT_LOCAL_TIER = 1;
+    public static final int DEFAULT_REMOTE_TIER = 2;
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Map<String, Integer> LOCAL = new LinkedHashMap<>();
     private static final Map<String, Integer> REMOTE = new LinkedHashMap<>();
+    private static final Map<String, Integer> TIER = new LinkedHashMap<>();
     private static boolean loaded;
 
     private InventoryMergeConfig() {
@@ -42,10 +50,11 @@ public final class InventoryMergeConfig {
         return PlatformHolder.get().configDir().resolve(FILE_NAME);
     }
 
-    /** Reads (or re-reads) the file. Missing files are created with empty sections. */
+    /** Reads (or re-reads) player overrides. Missing files are created with empty sections. */
     public static synchronized void load() {
         LOCAL.clear();
         REMOTE.clear();
+        resetTiers();
         loaded = true;
         Path path;
         try {
@@ -64,12 +73,31 @@ public final class InventoryMergeConfig {
                 return;
             }
             JsonObject root = parsed.getAsJsonObject();
-            readSection(root, "local", LOCAL);
-            readSection(root, "remote", REMOTE);
+            readSection(root, TIER_LOCAL, LOCAL);
+            readSection(root, TIER_REMOTE, REMOTE);
+            if (root.has("tiers") && root.get("tiers").isJsonObject()) {
+                JsonObject tiers = root.getAsJsonObject("tiers");
+                for (String name : TIERS) {
+                    if (tiers.has(name)) {
+                        try {
+                            TIER.put(name, tiers.get(name).getAsInt());
+                        } catch (RuntimeException ignored) {
+                            // Keep the tier default for a malformed value.
+                        }
+                    }
+                }
+            }
         } catch (IOException | RuntimeException failure) {
             BadInventory.LOGGER.warn("Failed to read inventory merge priority config {}: {}",
                     path, failure.toString());
         }
+    }
+
+    private static void resetTiers() {
+        TIER.clear();
+        TIER.put(TIER_VANILLA, DEFAULT_VANILLA_TIER);
+        TIER.put(TIER_LOCAL, DEFAULT_LOCAL_TIER);
+        TIER.put(TIER_REMOTE, DEFAULT_REMOTE_TIER);
     }
 
     private static void readSection(JsonObject root, String name, Map<String, Integer> target) {
@@ -89,11 +117,12 @@ public final class InventoryMergeConfig {
         }
     }
 
-    /** Writes the current priority maps back to disk. */
+    /** Writes the player overrides and tier priorities back to disk. */
     public static synchronized void save() {
         JsonObject root = new JsonObject();
         root.add("local", toJson(LOCAL));
         root.add("remote", toJson(REMOTE));
+        root.add("tiers", toJson(TIER));
         try {
             Path path = path();
             if (path.getParent() != null) {
@@ -119,13 +148,13 @@ public final class InventoryMergeConfig {
         }
     }
 
-    /** The configured value for a source, or {@code null} when the file has no entry for it. */
-    static synchronized Integer configured(InventoryMergeMode mode, String id) {
+    /** Player override for one source, or null when the API default is in effect. */
+    public static synchronized Integer configured(InventoryMergeMode mode, String id) {
         ensureLoaded();
         return (mode == InventoryMergeMode.LOCAL ? LOCAL : REMOTE).get(id);
     }
 
-    /** Records a default or normalized value, saving only when the map actually changed. */
+    /** Compatibility writer used by diagnostics/tests; it writes a player override, not a default. */
     static synchronized void remember(InventoryMergeMode mode, String id, int priority) {
         ensureLoaded();
         Map<String, Integer> target = mode == InventoryMergeMode.LOCAL ? LOCAL : REMOTE;
@@ -135,7 +164,143 @@ public final class InventoryMergeConfig {
         }
     }
 
-    /** Number of configured entries in a mode (diagnostics/tests). */
+    /** Player-set priority for a source. The API default stored at registration is untouched. */
+    public static synchronized void setSourcePriority(InventoryMergeMode mode, String id, int priority) {
+        ensureLoaded();
+        (mode == InventoryMergeMode.LOCAL ? LOCAL : REMOTE).put(id, priority);
+        save();
+    }
+
+    public static synchronized void clearSourcePriority(InventoryMergeMode mode, String id) {
+        ensureLoaded();
+        if ((mode == InventoryMergeMode.LOCAL ? LOCAL : REMOTE).remove(id) != null) {
+            save();
+        }
+    }
+
+    /** Player-set tier priority; smaller numbers win. */
+    public static synchronized int tierPriority(String tier) {
+        ensureLoaded();
+        return TIER.getOrDefault(tier, defaultTier(tier));
+    }
+
+    public static synchronized void setTierPriority(String tier, int priority) {
+        ensureLoaded();
+        if (!TIERS.contains(tier)) {
+            return;
+        }
+        TIER.put(tier, priority);
+        save();
+    }
+
+    private static int defaultTier(String tier) {
+        return switch (tier) {
+            case TIER_VANILLA -> DEFAULT_VANILLA_TIER;
+            case TIER_LOCAL -> DEFAULT_LOCAL_TIER;
+            case TIER_REMOTE -> DEFAULT_REMOTE_TIER;
+            default -> Integer.MAX_VALUE;
+        };
+    }
+
+    /** True when tier {@code first} should be consulted before tier {@code second}. */
+    public static boolean tierBefore(String first, String second) {
+        int a = tierPriority(first);
+        int b = tierPriority(second);
+        return a < b || (a == b && defaultTier(first) < defaultTier(second));
+    }
+
+    public static synchronized Map<String, Integer> tierPriorities() {
+        ensureLoaded();
+        return Map.copyOf(TIER);
+    }
+
+    /** Drops every player override and restores the three tier defaults. */
+    public static synchronized void resetPlayerPriorities() {
+        ensureLoaded();
+        LOCAL.clear();
+        REMOTE.clear();
+        resetTiers();
+        save();
+    }
+
+    public static synchronized Map<String, Integer> sourceOverrides() {
+        ensureLoaded();
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : LOCAL.entrySet()) {
+            out.put("local:" + entry.getKey(), entry.getValue());
+        }
+        for (Map.Entry<String, Integer> entry : REMOTE.entrySet()) {
+            out.put("remote:" + entry.getKey(), entry.getValue());
+        }
+        return Map.copyOf(out);
+    }
+
+    /** Serializes only player overrides and tiers, for the settings-screen client→server sync. */
+    public static synchronized String overridesJson() {
+        ensureLoaded();
+        JsonObject root = new JsonObject();
+        root.add("local", toJson(LOCAL));
+        root.add("remote", toJson(REMOTE));
+        root.add("tiers", toJson(TIER));
+        return GSON.toJson(root);
+    }
+
+    /**
+     * Replaces player overrides from a settings-screen payload. Rejects malformed JSON and
+     * non-integer values; valid input is saved and becomes the source of truth after reload.
+     */
+    public static synchronized boolean applyOverridesJson(String json) {
+        try {
+            JsonElement parsed = GSON.fromJson(json, JsonElement.class);
+            if (parsed == null || !parsed.isJsonObject()) {
+                return false;
+            }
+            JsonObject root = parsed.getAsJsonObject();
+            Map<String, Integer> local = new LinkedHashMap<>();
+            Map<String, Integer> remote = new LinkedHashMap<>();
+            readSectionStrict(root, TIER_LOCAL, local);
+            readSectionStrict(root, TIER_REMOTE, remote);
+            Map<String, Integer> tiers = new LinkedHashMap<>();
+            tiers.put(TIER_VANILLA, DEFAULT_VANILLA_TIER);
+            tiers.put(TIER_LOCAL, DEFAULT_LOCAL_TIER);
+            tiers.put(TIER_REMOTE, DEFAULT_REMOTE_TIER);
+            if (root.has("tiers") && root.get("tiers").isJsonObject()) {
+                JsonObject source = root.getAsJsonObject("tiers");
+                for (String name : TIERS) {
+                    if (source.has(name)) {
+                        tiers.put(name, source.get(name).getAsInt());
+                    }
+                }
+            }
+            LOCAL.clear();
+            LOCAL.putAll(local);
+            REMOTE.clear();
+            REMOTE.putAll(remote);
+            TIER.clear();
+            TIER.putAll(tiers);
+            loaded = true;
+            save();
+            return true;
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    private static void readSectionStrict(JsonObject root, String name, Map<String, Integer> target) {
+        if (!root.has(name) || !root.get(name).isJsonObject()) {
+            return;
+        }
+        JsonObject section = root.getAsJsonObject(name);
+        for (Map.Entry<String, JsonElement> item : section.entrySet()) {
+            JsonElement value = item.getValue();
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+                throw new IllegalArgumentException("non-numeric priority");
+            }
+            target.put(item.getKey(), value.getAsInt());
+        }
+    }
+
+    /** Number of configured player source overrides. */
     public static synchronized int configuredCount(InventoryMergeMode mode) {
         ensureLoaded();
         return (mode == InventoryMergeMode.LOCAL ? LOCAL : REMOTE).size();

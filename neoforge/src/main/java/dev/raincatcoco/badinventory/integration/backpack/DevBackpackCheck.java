@@ -9,6 +9,10 @@ import dev.raincatcoco.badinventory.core.BindingAccess;
 import dev.raincatcoco.badinventory.core.BorrowService;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.p3pp3rf1y.sophisticatedbackpacks.backpack.BackpackItem;
@@ -212,9 +216,168 @@ public final class DevBackpackCheck {
             check(bindings.get(2).is(Items.DIAMOND) && bindings.get(1).isEmpty(),
                     "re-binding into an empty slot moves the entry (old slot emptied)");
             bindings.clearAll();
+
+            // 0.1.2beta_dev1 issue 1: a held borrowed local-source arrow stack must be consumed
+            // by the vanilla bow path (getProjectile -> useAmmo -> split), not reused forever.
+            IBackpackWrapper worn = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
+            worn.getInventoryHandler().setStackInSlot(2, new ItemStack(Items.ARROW, 5));
+            BackpackIntegration.invalidate();
+            for (int i = 0; i < 36; i++) {
+                if (player.getInventory().getItem(i).is(Items.ARROW)) {
+                    player.getInventory().setItem(i, ItemStack.EMPTY);
+                }
+            }
+            dev.raincatcoco.badinventory.net.ServerHandlers.onBindItem(player, 9,
+                    new ItemStack(Items.ARROW));
+            bindings.select(9);
+            ItemStack heldArrows = BorrowService.resolve(player, bindings);
+            check(heldArrows.is(Items.ARROW) && heldArrows.getCount() == 5,
+                    "issue 1 setup: the selected side slot borrows 5 live arrows from the worn backpack");
+            ItemStack bow = new ItemStack(Items.BOW);
+            ItemStack projectile = player.getProjectile(bow);
+            check(projectile.is(Items.ARROW) && projectile.getCount() == 5,
+                    "issue 1: getProjectile picks the held borrowed local arrows");
+            ((BowItem) Items.BOW).releaseUsing(bow, player.level(), player, 0);
+            ItemStack afterShot = BorrowService.resolve(player, bindings);
+            check(afterShot.is(Items.ARROW) && afterShot.getCount() == 4,
+                    "issue 1: firing the bow consumes one arrow from the local source (5 -> 4)");
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 4,
+                    "issue 1: the local-source arrow count is 4 after one bow shot");
+            check(BackpackWrapper.fromStack(BackpackIntegration.equipped(player))
+                            .getInventoryHandler().getStackInSlot(2).getCount() == 4,
+                    "issue 1: the worn backpack handler shows 4 arrows after the shot");
+
+            // Exercise the same offhand bow flow vanilla uses (use -> startUsingItem -> release).
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.BOW));
+            InteractionResultHolder<ItemStack> useResult = ((BowItem) Items.BOW).use(
+                    player.level(), player, InteractionHand.OFF_HAND);
+            check(useResult.getResult().consumesAction() && player.isUsingItem()
+                            && player.getUsedItemHand() == InteractionHand.OFF_HAND,
+                    "issue 1: an offhand bow starts using because the borrowed local arrows are seen");
+            ((BowItem) Items.BOW).releaseUsing(player.getUseItem(), player.level(), player, 71900);
+            player.stopUsingItem();
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 3,
+                    "issue 1: releasing an offhand bow consumes a second local arrow (4 -> 3)");
+            for (int shot = 0; shot < 3; shot++) {
+                ((BowItem) Items.BOW).releaseUsing(new ItemStack(Items.BOW), player.level(), player, 0);
+            }
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 0,
+                    "issue 1: repeated bow shots consume the local arrows down to zero");
+            check(BorrowService.resolve(player, bindings).isEmpty(),
+                    "issue 1: with no arrows in the inventory or local source the held projectile is gone");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+
+            // Crossbow: charging consumes one local arrow; firing the charged crossbow uses the
+            // charged stack and must not pull another arrow from the local source.
+            worn.getInventoryHandler().setStackInSlot(5, new ItemStack(Items.ARROW, 3));
+            BackpackIntegration.invalidate();
+            bindings.select(9);
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.CROSSBOW));
+            CrossbowItem crossbow = (CrossbowItem) Items.CROSSBOW;
+            InteractionResultHolder<ItemStack> crossbowUse = crossbow.use(
+                    player.level(), player, InteractionHand.OFF_HAND);
+            check(crossbowUse.getResult().consumesAction() && player.isUsingItem(),
+                    "issue 1: an offhand crossbow starts loading from the borrowed local arrows");
+            ItemStack crossbowStack = player.getUseItem();
+            crossbow.releaseUsing(crossbowStack, player.level(), player, 0);
+            player.stopUsingItem();
+            check(CrossbowItem.isCharged(crossbowStack)
+                            && BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 2,
+                    "issue 1: charging a crossbow consumes one local arrow (3 -> 2)");
+            crossbow.use(player.level(), player, InteractionHand.OFF_HAND);
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 2,
+                    "issue 1: firing the charged crossbow does not consume another local arrow");
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+
+            // Same local-source contract when the arrows live in a nested backpack.
+            IBackpackWrapper nestedRoot = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
+            ItemStack nestedStack = nestedRoot.getInventoryHandler().getStackInSlot(1);
+            IBackpackWrapper nested = BackpackWrapper.fromStack(nestedStack);
+            nested.getInventoryHandler().setStackInSlot(2, new ItemStack(Items.ARROW, 4));
+            nestedRoot.getInventoryHandler().setStackInSlot(1, nestedStack);
+            nestedRoot.getInventoryHandler().setStackInSlot(5, ItemStack.EMPTY);
+            BackpackIntegration.invalidate();
+            bindings.select(9);
+            ItemStack nestedArrows = BorrowService.resolve(player, bindings);
+            check(nestedArrows.is(Items.ARROW) && nestedArrows.getCount() == 4,
+                    "issue 1 nested setup: the nested backpack is the only arrow source");
+            ((BowItem) Items.BOW).releaseUsing(new ItemStack(Items.BOW), player.level(), player, 0);
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 3,
+                    "issue 1: a bow shot consumes an arrow from a nested local source (4 -> 3)");
+            IBackpackWrapper nestedAfter = BackpackWrapper.fromStack(
+                    BackpackWrapper.fromStack(BackpackIntegration.equipped(player))
+                            .getInventoryHandler().getStackInSlot(1));
+            check(nestedAfter.getInventoryHandler().getStackInSlot(2).getCount() == 3,
+                    "issue 1: the nested backpack itself shows 3 arrows after the shot");
+            IBackpackWrapper cleanupRoot = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
+            ItemStack cleanupNested = cleanupRoot.getInventoryHandler().getStackInSlot(1);
+            BackpackWrapper.fromStack(cleanupNested).getInventoryHandler()
+                    .setStackInSlot(2, ItemStack.EMPTY);
+            cleanupRoot.getInventoryHandler().setStackInSlot(1, cleanupNested);
+            BackpackIntegration.invalidate();
+
+            // And when the arrows live in a carried (not worn) backpack.
+            ItemStack carriedBackpack = player.getInventory().getItem(CARRIED_SLOT);
+            IBackpackWrapper carried = BackpackWrapper.fromStack(carriedBackpack);
+            carried.getInventoryHandler().setStackInSlot(1, new ItemStack(Items.ARROW, 4));
+            BackpackIntegration.invalidate();
+            bindings.select(9);
+            ItemStack carriedArrows = BorrowService.resolve(player, bindings);
+            check(carriedArrows.is(Items.ARROW) && carriedArrows.getCount() == 4,
+                    "issue 1 carried setup: the carried backpack is the only arrow source");
+            ((BowItem) Items.BOW).releaseUsing(new ItemStack(Items.BOW), player.level(), player, 0);
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 3,
+                    "issue 1: a bow shot consumes an arrow from a carried local source (4 -> 3)");
+            carried = BackpackWrapper.fromStack(player.getInventory().getItem(CARRIED_SLOT));
+            carried.getInventoryHandler().setStackInSlot(1, ItemStack.EMPTY);
+            BackpackIntegration.invalidate();
+
+            // 0.1.2beta_dev1 issue 2: a non-consuming setItemInHand write-back carrying a copy of
+            // the borrowed stack must not add a second (fake) stack to the main inventory.
+            for (int i = 0; i < 36; i++) {
+                if (player.getInventory().getItem(i).is(Items.PRISMARINE_SHARD)) {
+                    player.getInventory().setItem(i, ItemStack.EMPTY);
+                }
+            }
+            worn = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
+            worn.getInventoryHandler().setStackInSlot(3, new ItemStack(Items.PRISMARINE_SHARD, 10));
+            BackpackIntegration.invalidate();
+            dev.raincatcoco.badinventory.net.ServerHandlers.onBindItem(player, 10,
+                    new ItemStack(Items.PRISMARINE_SHARD));
+            bindings.select(10);
+            ItemStack borrowedShard = BorrowService.resolve(player, bindings);
+            check(borrowedShard.is(Items.PRISMARINE_SHARD) && borrowedShard.getCount() == 10,
+                    "issue 2 setup: 10 prismarine shards exist only in the local source");
+            player.setItemInHand(InteractionHand.MAIN_HAND, borrowedShard.copy());
+            check(mainCount(player, Items.PRISMARINE_SHARD) == 0,
+                    "issue 2: a non-consuming setItemInHand copy does not add a fake main-inventory stack");
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.PRISMARINE_SHARD)) == 10,
+                    "issue 2: the borrowed source still holds exactly 10 shards (no duplicated stack)");
+
+            // A genuine container product of the last borrowed item must still be delivered.
+            worn = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
+            worn.getInventoryHandler().setStackInSlot(4, new ItemStack(Items.HONEY_BOTTLE, 1));
+            BackpackIntegration.invalidate();
+            int bottlesBefore = mainCount(player, Items.GLASS_BOTTLE);
+            dev.raincatcoco.badinventory.net.ServerHandlers.onBindItem(player, 11,
+                    new ItemStack(Items.HONEY_BOTTLE));
+            bindings.select(11);
+            ItemStack honey = BorrowService.resolve(player, bindings);
+            check(honey.is(Items.HONEY_BOTTLE) && honey.getCount() == 1,
+                    "issue 2 product setup: one honey bottle is borrowed from the local source");
+            honey.shrink(1);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GLASS_BOTTLE));
+            check(mainCount(player, Items.GLASS_BOTTLE) == bottlesBefore + 1,
+                    "issue 2: the legitimate glass-bottle product is still added to the main inventory");
         }
         if (step == 4 && elapsed > 45000) {
             step = 8;
+            check(BorrowService.count(player.getInventory(), new ItemStack(Items.ARROW)) == 0
+                            && BackpackWrapper.fromStack(BackpackIntegration.equipped(player))
+                            .getInventoryHandler().getStackInSlot(2).getCount() == 0
+                            && BackpackWrapper.fromStack(BackpackIntegration.equipped(player))
+                            .getInventoryHandler().getStackInSlot(5).getCount() == 0,
+                    "issue 1: the consumed arrow counts persist across later ticks (no arrows regrown)");
             // The carried backpack and the nested one both qualify on their own; drop them first.
             player.getInventory().setItem(CARRIED_SLOT, ItemStack.EMPTY);
             IBackpackWrapper wrapper = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
@@ -298,6 +461,17 @@ public final class DevBackpackCheck {
     private static int handlerCount(ServerPlayer player) {
         IBackpackWrapper wrapper = BackpackWrapper.fromStack(BackpackIntegration.equipped(player));
         return wrapper.getInventoryHandler().getStackInSlot(0).getCount();
+    }
+
+    private static int mainCount(ServerPlayer player, net.minecraft.world.item.Item item) {
+        int total = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.is(item)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
     }
 
     private static void check(boolean condition, String message) {

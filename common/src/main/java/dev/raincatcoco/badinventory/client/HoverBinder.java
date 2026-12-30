@@ -19,8 +19,12 @@ public final class HoverBinder {
     }
 
     public static boolean tryBind(Slot hoveredSlot, int keyCode) {
-        int sideSlot = keyCode - GLFW.GLFW_KEY_F1;
-        if (sideSlot < 0 || sideSlot >= 12) {
+        return tryBind(hoveredSlot, keyCode, 0);
+    }
+
+    public static boolean tryBind(Slot hoveredSlot, int keyCode, int modifiers) {
+        int sideSlot = ClientInputSettings.slotForKey(keyCode, modifiers);
+        if (sideSlot < 0) {
             return false;
         }
         Slot slot = DevHover.override != null ? DevHover.override : hoveredSlot;

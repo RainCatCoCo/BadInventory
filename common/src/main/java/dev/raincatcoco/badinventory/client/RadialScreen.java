@@ -20,7 +20,8 @@ import dev.raincatcoco.badinventory.client.radial.BuiltInRadials;
 import dev.raincatcoco.badinventory.client.radial.KeyMappingBindings;
 import dev.raincatcoco.badinventory.client.radial.RadialLock;
 import dev.raincatcoco.badinventory.client.radial.RadialStyle;
-import dev.raincatcoco.badinventory.client.radial.RadialStyleLoader;
+import dev.raincatcoco.badinventory.client.settings.SettingsScreen;
+import dev.raincatcoco.badinventory.client.settings.WheelStyleSettings;
 import dev.raincatcoco.badinventory.core.PlayerBindings;
 import dev.raincatcoco.badinventory.net.ClearAllPayload;
 import dev.raincatcoco.badinventory.net.ClearSelectionPayload;
@@ -74,12 +75,10 @@ public class RadialScreen extends Screen {
     private static final float PICKER_LAYOUT_ANIM_MS = 50.0f;
     /** With JEI docked, its page height shrinks to four rows. */
     private static final int PICKER_DOCKED_BOOKMARK_ROWS = 4;
-    /** In the binding screen: 1 = previous page, 3 = next page (left/right). */
-    private static final int PICKER_LEFT_KEY = GLFW.GLFW_KEY_1;
-    private static final int PICKER_RIGHT_KEY = GLFW.GLFW_KEY_3;
-    /** 2 = move the sections up, 4 = move them down. Either key swaps the two sections. */
-    private static final int PICKER_UP_KEY = GLFW.GLFW_KEY_2;
-    private static final int PICKER_DOWN_KEY = GLFW.GLFW_KEY_4;
+    /** Settings entry in the top-left corner of the wheel GUI; texture is 16x16 GUI pixels. */
+    public static final ResourceLocation SETTINGS_ICON = ResourceLocation.fromNamespaceAndPath(
+            dev.raincatcoco.badinventory.BadInventory.MOD_ID, "textures/gui/setting.png");
+    public static final int SETTINGS_ICON_SIZE = 16;
     /** Same translucent black, limited to the picker's actual clickable grids. */
     private static final int PICKER_BACKDROP_TINT = 0x66000000;
     /** When the toggle key actually went down: the tap window and the reveal are timed from it. */
@@ -351,15 +350,20 @@ public class RadialScreen extends Screen {
     }
 
     private int slotSize() {
-        return Mth.clamp(Math.round(Math.min(this.width, this.height) / 22.0f), 20, 28);
+        int base = Mth.clamp(Math.round(Math.min(this.width, this.height) / 22.0f), 20, 28);
+        return Math.max(6, Math.round(base * radialSizeScale()));
+    }
+
+    private float radialSizeScale() {
+        return ClientConfig.radialSizePercent() / 100.0f;
     }
 
     private double cancelRadius() {
-        return Math.min(this.width, this.height) * ClientConfig.radialCancelRadius();
+        return Math.min(this.width, this.height) * ClientConfig.radialCancelRadius() * radialSizeScale();
     }
 
     private double preferredRadius() {
-        return Math.max(Math.min(this.width, this.height) * 0.32,
+        return Math.max(Math.min(this.width, this.height) * 0.32 * radialSizeScale(),
                 cancelRadius() + slotSize() * 1.6);
     }
 
@@ -1101,11 +1105,41 @@ public class RadialScreen extends Screen {
      * width and ellipsizing the last visible line only when the line budget is exhausted.
      */
     private List<String> wrappedInfoLines(RadialOption option, int maxWidth, int maxLines) {
+        if (option == null) {
+            return List.of();
+        }
+        return wrappedLines(option.labelLines(), maxWidth, maxLines);
+    }
+
+    /**
+     * The dead-zone information belongs to the wheel's semantic type, not to the visual display
+     * mode (SLOT/SECTOR/GRAPHIC) or the option's TEXT/GRAPHIC type. Mapping wheels show the
+     * mapping function name, item wheels the item/slot description, function wheels their
+     * function label; {@link RadialOption#label()} is the type-provided description for all three.
+     */
+    private List<Component> centerInfoParts(RadialOption option) {
+        if (option == null || this.currentRadial == null) {
+            return List.of();
+        }
+        RadialBindingKind kind = this.currentRadial.bindingType().kind();
+        return switch (kind) {
+            case ITEM, KEY_MAPPING, FUNCTION -> List.of(option.label());
+        };
+    }
+
+    private List<String> wrappedCenterInfoLines(RadialOption option, int maxWidth, int maxLines) {
+        if (option == null) {
+            return List.of();
+        }
+        return wrappedLines(centerInfoParts(option), maxWidth, maxLines);
+    }
+
+    private List<String> wrappedLines(List<Component> parts, int maxWidth, int maxLines) {
         List<String> result = new ArrayList<>();
-        if (option == null || maxWidth <= 0 || maxLines <= 0) {
+        if (parts == null || maxWidth <= 0 || maxLines <= 0) {
             return result;
         }
-        for (Component part : option.labelLines()) {
+        for (Component part : parts) {
             String text = part == null ? "" : part.getString();
             if (text.isEmpty()) {
                 result.add("");
@@ -1322,7 +1356,7 @@ public class RadialScreen extends Screen {
 
         // Only the wheel annulus is dimmed. The screen background stays fully transparent (see
         // renderBackground), and the white selection wedge is layered behind the slots.
-        this.radialStyle = RadialStyleLoader.current(this.minecraft.getResourceManager());
+        this.radialStyle = WheelStyleSettings.effective(this.minecraft.getResourceManager());
         drawWheelBackdrop(graphics);
         drawWheelPattern(graphics);
         drawSelectionRing(graphics);
@@ -1333,7 +1367,7 @@ public class RadialScreen extends Screen {
         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
         com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
         SideBarTextures.Selection textures =
-                SideBarTextures.resolve(this.minecraft.getResourceManager());
+                WheelStyleSettings.sidebarTextures(this.minecraft.getResourceManager());
         if (p > 0.02f && this.bindingSlot >= 0) {
             if (this.bindingKind == RadialBindingKind.KEY_MAPPING) {
                 renderKeyMappingBinding(graphics, mouseX, mouseY);
@@ -1398,9 +1432,7 @@ public class RadialScreen extends Screen {
         }
 
         if (this.bindingSlot < 0) {
-            String keyName = Keybinds.toggle() == null
-                    ? "CapsLock"
-                    : Keybinds.toggle().getTranslatedKeyMessage().getString();
+            String keyName = ClientInputSettings.toggleKeyName();
             String center = null;
             int centerColor;
             if (this.clearAllArmed) {
@@ -1409,19 +1441,15 @@ public class RadialScreen extends Screen {
             } else if (highlight >= 0) {
                 RadialOption option = this.currentRadial.option(highlight);
                 if (sectorPresentation && option != null) {
-                    List<String> lines = wrappedInfoLines(option, deadZoneInfoWidth(),
+                    List<String> lines = wrappedCenterInfoLines(option, deadZoneInfoWidth(),
                             deadZoneInfoMaxLines());
                     float scale = (float) this.currentScale(highlight);
                     graphics.pose().pushPose();
                     graphics.pose().translate((float) cx, (float) cy, 0.0f);
                     graphics.pose().scale(scale, scale, 1.0f);
-                    // A graphic's centre preview (texture or item icon) mirrors a text option's
-                    // centre text.
-                    int previewSize = Math.max(4, Math.min(deadZoneInfoWidth(),
-                            deadZoneInfoMaxLines() * this.font.lineHeight));
-                    if (!drawOptionGraphic(graphics, option, previewSize)) {
-                        drawInfoBlock(graphics, lines, 0.0, 0.0);
-                    }
+                    // The centre always shows the wheel-type description (e.g. a mapping
+                    // function name), never a GRAPHIC option's picture preview or labelLines.
+                    drawInfoBlock(graphics, lines, 0.0, 0.0);
                     graphics.pose().popPose();
                     centerColor = 0xFFFFFFFF;
                 } else {
@@ -1457,6 +1485,23 @@ public class RadialScreen extends Screen {
                     hintY, 0xCCE0E0E0, true);
             drawRadialPageLabel(graphics, cy);
         }
+        com.mojang.blaze3d.systems.RenderSystem.disableBlend();
+        if (this.bindingSlot < 0) {
+            drawSettingsIcon(graphics, mouseX, mouseY);
+        }
+    }
+
+    private void drawSettingsIcon(GuiGraphics graphics, int mouseX, int mouseY) {
+        boolean hovered = mouseX >= MARGIN && mouseY >= MARGIN
+                && mouseX < MARGIN + SETTINGS_ICON_SIZE && mouseY < MARGIN + SETTINGS_ICON_SIZE;
+        com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+        com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+        if (hovered) {
+            graphics.fill(MARGIN - 1, MARGIN - 1, MARGIN + SETTINGS_ICON_SIZE + 1,
+                    MARGIN + SETTINGS_ICON_SIZE + 1, 0x55FFFFFF);
+        }
+        graphics.blit(SETTINGS_ICON, MARGIN, MARGIN, 0.0f, 0.0f, SETTINGS_ICON_SIZE,
+                SETTINGS_ICON_SIZE, SETTINGS_ICON_SIZE, SETTINGS_ICON_SIZE);
         com.mojang.blaze3d.systems.RenderSystem.disableBlend();
     }
 
@@ -2508,7 +2553,7 @@ public class RadialScreen extends Screen {
         if (this.lastHighlight < 0) {
             return List.of();
         }
-        return this.wrappedInfoLines(this.currentRadial.option(this.lastHighlight),
+        return this.wrappedCenterInfoLines(this.currentRadial.option(this.lastHighlight),
                 this.deadZoneInfoWidth(), this.deadZoneInfoMaxLines());
     }
 
@@ -2555,10 +2600,28 @@ public class RadialScreen extends Screen {
             // Invisible during the tap window: do not let blind clicks fire ring/picker actions.
             return true;
         }
+        if (this.bindingSlot < 0 && button == GLFW.GLFW_MOUSE_BUTTON_LEFT
+                && mouseX >= MARGIN && mouseY >= MARGIN
+                && mouseX < MARGIN + SETTINGS_ICON_SIZE
+                && mouseY < MARGIN + SETTINGS_ICON_SIZE) {
+            openSettings();
+            return true;
+        }
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
         layout();
         updatePickerLayoutAnimation(animationNanos());
+        ClientInputSettings.MouseAction gesture = ClientInputSettings.mouseAction(button);
+        if (gesture == ClientInputSettings.MouseAction.SCROLL_UP
+                || gesture == ClientInputSettings.MouseAction.SCROLL_DOWN) {
+            return scrollAt(mouseX, mouseY, gesture == ClientInputSettings.MouseAction.SCROLL_UP ? 1.0 : -1.0);
+        }
+        if (gesture == null) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        boolean primary = gesture == ClientInputSettings.MouseAction.PRIMARY;
+        boolean secondary = gesture == ClientInputSettings.MouseAction.SECONDARY;
+        boolean auxiliary = gesture == ClientInputSettings.MouseAction.AUX;
         double dx = mouseX - this.centerX;
         double dy = mouseY - this.centerY;
         double dist = Math.sqrt(dx * dx + dy * dy);
@@ -2566,16 +2629,16 @@ public class RadialScreen extends Screen {
 
         if (this.bindingSlot >= 0) {
             if (this.bindingKind == RadialBindingKind.KEY_MAPPING) {
-                if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                if (primary) {
                     clickKeyMappingBinding(mouseX, mouseY, false);
-                } else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+                } else if (secondary) {
                     cancelPicker();
-                } else if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
+                } else if (auxiliary) {
                     clickKeyMappingBinding(mouseX, mouseY, true);
                 }
                 return true;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (primary) {
                 // The ring is drawn above the chooser. Prefer a ring hit when the fallback layout
                 // has to overlap them on an unusually narrow window.
                 int other = slotAt(mouseX, mouseY);
@@ -2588,11 +2651,11 @@ public class RadialScreen extends Screen {
                 }
                 return true;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            if (secondary) {
                 cancelPicker();
                 return true;
             }
-            if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
+            if (auxiliary) {
                 // Middle-click binds and keeps the chooser open for the next slot.
                 clickPicker(mouseX, mouseY, true);
                 return true;
@@ -2602,7 +2665,7 @@ public class RadialScreen extends Screen {
 
         // Middle click in the dead zone locks this radial's content onto the side bar. Only the
         // item (SLOT) and GRAPHIC presentations can be locked; text-only radials ignore it.
-        if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE && dist < inner
+        if (auxiliary && dist < inner
                 && RadialLock.isLockable(this.currentRadial)) {
             boolean wasLocked = RadialLock.isLocked(this.currentRadial);
             boolean directExecute = RadialLock.isDirectExecute(this.currentRadial);
@@ -2616,7 +2679,7 @@ public class RadialScreen extends Screen {
             return true;
         }
 
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && dist < inner) {
+        if (primary && dist < inner) {
             if (BuiltInRadials.isItemSlots(this.currentRadial)) {
                 PlatformHolder.get().sendToServer(new ClearSelectionPayload());
                 ClientState.selectOptimistically(-1);
@@ -2625,7 +2688,7 @@ public class RadialScreen extends Screen {
             return true;
         }
 
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+        if (secondary) {
             boolean itemRadial = BuiltInRadials.isItemSlots(this.currentRadial);
             boolean mappingRadial = BuiltInRadials.isKeyMappings(this.currentRadial);
             if ((itemRadial || mappingRadial)
@@ -2650,18 +2713,26 @@ public class RadialScreen extends Screen {
             }
         }
 
-        if (button == GLFW.GLFW_MOUSE_BUTTON_MIDDLE && this.hovered >= 0) {
+        if (auxiliary && this.hovered >= 0) {
             activateOption(this.hovered, RadialOptionInteraction.MIDDLE_CLICK);
             return true;
         }
 
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && this.hovered >= 0) {
+        if (primary && this.hovered >= 0) {
             if (this.currentRadial.editable()) {
                 openBindingForOption(this.hovered);
             }
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private void openSettings() {
+        if (this.minecraft == null) {
+            return;
+        }
+        this.onClose();
+        this.minecraft.setScreen(new SettingsScreen());
     }
 
     /** Left-click opens the binding-interface type registered with the current radial. */
@@ -2988,22 +3059,31 @@ public class RadialScreen extends Screen {
             return true;
         }
         layout();
+        if (scrollY != 0 && scrollAt(mouseX, mouseY, scrollY)) {
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    /** One scroll step, shared by the physical wheel and the configurable scroll gesture buttons. */
+    private boolean scrollAt(double mouseX, double mouseY, double scrollY) {
+        if (scrollY == 0) {
+            return false;
+        }
         if (this.bindingSlot >= 0) {
             // While binding, the wheel switches which slot is locked (pages use the arrows).
-            if (scrollY != 0) {
-                int next = Math.floorMod(this.bindingSlot + (scrollY > 0 ? -1 : 1),
-                        this.currentRadial.optionCount());
-                if (this.bindingKind == RadialBindingKind.KEY_MAPPING) {
-                    startKeyMappingBinding(next, false);
-                } else {
-                    startBinding(next);
-                }
+            int next = Math.floorMod(this.bindingSlot + (scrollY > 0 ? -1 : 1),
+                    this.currentRadial.optionCount());
+            if (this.bindingKind == RadialBindingKind.KEY_MAPPING) {
+                startKeyMappingBinding(next, false);
+            } else {
+                startBinding(next);
             }
             return true;
         }
         double dx = mouseX - this.centerX;
         double dy = mouseY - this.centerY;
-        if (Math.sqrt(dx * dx + dy * dy) < cancelRadius() && scrollY != 0) {
+        if (Math.sqrt(dx * dx + dy * dy) < cancelRadius()) {
             int optionCount = this.currentRadial.optionCount();
             if (this.keptSlot >= 0) {
                 // A scroll is a new pick: start from the kept slot, the next scroll steps on.
@@ -3019,7 +3099,7 @@ public class RadialScreen extends Screen {
             }
             return true;
         }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        return false;
     }
 
     @Override
@@ -3094,9 +3174,13 @@ public class RadialScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        int leftKey = ClientInputSettings.pickerKey(ClientInputSettings.PICKER_LEFT);
+        int rightKey = ClientInputSettings.pickerKey(ClientInputSettings.PICKER_RIGHT);
+        int upKey = ClientInputSettings.pickerKey(ClientInputSettings.PICKER_UP);
+        int downKey = ClientInputSettings.pickerKey(ClientInputSettings.PICKER_DOWN);
         if (this.bindingSlot >= 0 && this.bindingKind == RadialBindingKind.KEY_MAPPING) {
-            boolean left = keyCode == PICKER_LEFT_KEY || keyCode == GLFW.GLFW_KEY_LEFT;
-            boolean right = keyCode == PICKER_RIGHT_KEY || keyCode == GLFW.GLFW_KEY_RIGHT;
+            boolean left = keyCode == leftKey || keyCode == GLFW.GLFW_KEY_LEFT;
+            boolean right = keyCode == rightKey || keyCode == GLFW.GLFW_KEY_RIGHT;
             if (left || right) {
                 turnMappingPage(right);
                 return true;
@@ -3104,20 +3188,20 @@ public class RadialScreen extends Screen {
         }
         if (this.bindingSlot >= 0 && this.bindingKind != RadialBindingKind.KEY_MAPPING
                 && ItemPicker.hasBookmarks()) {
-            if (keyCode == PICKER_LEFT_KEY || keyCode == PICKER_RIGHT_KEY) {
-                onPickerPageKey(keyCode == PICKER_RIGHT_KEY);
+            if (keyCode == leftKey || keyCode == rightKey) {
+                onPickerPageKey(keyCode == rightKey);
                 return true;
             }
-            if (keyCode == PICKER_UP_KEY || keyCode == PICKER_DOWN_KEY) {
-                onPickerSwapKey(keyCode == PICKER_UP_KEY);
+            if (keyCode == upKey || keyCode == downKey) {
+                onPickerSwapKey(keyCode == upKey);
                 return true;
             }
         }
         if (this.bindingSlot < 0 && isRevealed()) {
-            boolean left = keyCode == PICKER_LEFT_KEY || keyCode == GLFW.GLFW_KEY_LEFT;
-            boolean right = keyCode == PICKER_RIGHT_KEY || keyCode == GLFW.GLFW_KEY_RIGHT;
-            boolean up = keyCode == PICKER_UP_KEY || keyCode == GLFW.GLFW_KEY_UP;
-            boolean down = keyCode == PICKER_DOWN_KEY || keyCode == GLFW.GLFW_KEY_DOWN;
+            boolean left = keyCode == leftKey || keyCode == GLFW.GLFW_KEY_LEFT;
+            boolean right = keyCode == rightKey || keyCode == GLFW.GLFW_KEY_RIGHT;
+            boolean up = keyCode == upKey || keyCode == GLFW.GLFW_KEY_UP;
+            boolean down = keyCode == downKey || keyCode == GLFW.GLFW_KEY_DOWN;
             if ((left || right) && turnRadialPage(right)) {
                 return true;
             }

@@ -25,7 +25,7 @@ public abstract class ContainerScreenMixin {
             cir.setReturnValue(true);
             return;
         }
-        if (HoverBinder.tryBind(this.hoveredSlot, keyCode)) {
+        if (HoverBinder.tryBind(this.hoveredSlot, keyCode, modifiers)) {
             cir.setReturnValue(true);
         }
     }

@@ -18,7 +18,7 @@ public abstract class InventoryScreenMixin {
             cir.setReturnValue(true);
             return;
         }
-        if (HoverBinder.tryBind(hovered, keyCode)) {
+        if (HoverBinder.tryBind(hovered, keyCode, modifiers)) {
             cir.setReturnValue(true);
         }
     }

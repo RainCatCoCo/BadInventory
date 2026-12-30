@@ -44,11 +44,24 @@ public final class ClientLoop {
      */
     private static boolean isTogglePhysicallyDown(Minecraft client) {
         try {
-            return physicallyHeld(Keybinds.toggle());
+            KeyMapping toggle = Keybinds.toggle();
+            if (toggle == null) {
+                return false;
+            }
+            Boolean forced = DEV_HELD.get(toggle);
+            if (forced != null) {
+                return forced;
+            }
+            return ClientInputSettings.toggleComboPhysicallyHeld();
         } catch (Throwable failure) {
             BadInventory.LOGGER.warn("[input] physical key polling failed", failure);
             return false;
         }
+    }
+
+    /** Public for the settings screen's "hold the opening combo" guard. */
+    public static boolean physicallyHeldToggle() {
+        return isTogglePhysicallyDown(Minecraft.getInstance());
     }
 
 
@@ -165,7 +178,7 @@ public final class ClientLoop {
         pendingPressAt = -1L;
         radialOpened = false;
         // Closed while the key is still held (mouse pick, ESC, ...): do not reopen on the next tick.
-        if (physicallyHeld(Keybinds.toggle())) {
+        if (isTogglePhysicallyDown(Minecraft.getInstance())) {
             waitingForRelease = true;
             BadInventory.LOGGER.info("[input] radial closed while the key is held: waiting for release");
         }
@@ -254,7 +267,7 @@ public final class ClientLoop {
             pendingPressAt = -1L;
             return;
         }
-        boolean down = toggle.isDown() || isTogglePhysicallyDown(client);
+        boolean down = isTogglePhysicallyDown(client);
         long now = System.currentTimeMillis();
         if (down != lastKeyDown) {
             lastKeyDown = down;

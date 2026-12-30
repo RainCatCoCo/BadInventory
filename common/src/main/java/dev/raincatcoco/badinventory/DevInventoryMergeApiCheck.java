@@ -324,9 +324,10 @@ public final class DevInventoryMergeApiCheck {
         InventoryMergeApi.Registration localHighReg = InventoryMergeApi.registerLocal(localHigh, 5);
         InventoryMergeApi.Registration localBuiltinReg = InventoryMergeApi.registerLocal(builtinLocal, 0);
         check(localBuiltinReg.id().equals(InventoryMergeApi.BUILTIN_SOPHISTICATED_BACKPACKS_ID)
-                        && localBuiltinReg.priority() == 0
-                        && localHighReg.priority() == 1 && localLowReg.priority() == 3,
-                "priority: config overrides local registration priorities; the backpack built-in stays 0");
+                        && localBuiltinReg.priority() == 0 && localBuiltinReg.defaultPriority() == 0
+                        && localHighReg.priority() == 1 && localHighReg.defaultPriority() == 5
+                        && localLowReg.priority() == 3 && localLowReg.defaultPriority() == 2,
+                "priority: player overrides apply on top of immutable API defaults");
         check(InventoryMergeApi.localSources().equals(List.of(builtinLocal, localHigh, localLow)),
                 "priority: local sources are ordered by ascending configured priority");
 
@@ -339,9 +340,10 @@ public final class DevInventoryMergeApiCheck {
         InventoryMergeApi.Registration remoteLowReg = InventoryMergeApi.registerRemote(remoteLow, 4);
         InventoryMergeApi.Registration remoteHighReg = InventoryMergeApi.registerRemote(remoteHigh, 5);
         InventoryMergeApi.Registration remoteBuiltinReg = InventoryMergeApi.registerRemote(builtinRemote, 0);
-        check(remoteBuiltinReg.priority() == 0 && remoteHighReg.priority() == 2
-                        && remoteLowReg.priority() == 4,
-                "priority: config overrides remote registration priorities; the ME built-in stays 0");
+        check(remoteBuiltinReg.priority() == 0 && remoteBuiltinReg.defaultPriority() == 0
+                        && remoteHighReg.priority() == 2 && remoteHighReg.defaultPriority() == 5
+                        && remoteLowReg.priority() == 4 && remoteLowReg.defaultPriority() == 4,
+                "priority: player overrides apply to remote sources without modifying API defaults");
         check(InventoryMergeApi.remoteSources().equals(List.of(builtinRemote, remoteHigh, remoteLow))
                         && InventoryMergeApi.sources().equals(List.of(
                         builtinLocal, localHigh, localLow, builtinRemote, remoteHigh, remoteLow)),
@@ -359,8 +361,8 @@ public final class DevInventoryMergeApiCheck {
         check(InventoryMergeApi.remoteHand(player, reference) == remoteHighToken,
                 "priority: the higher-priority remote source supplies the hand token first");
 
-        // Hand-edit the config: built-in attempts to move away from 0 are normalized back, and the
-        // two third-party priorities cross so the other source must win within each mode.
+        // Hand-edit the player overrides: built-ins may be overridden by the player but their API
+        // defaults stay 0; the two third-party priorities cross so the other source wins.
         writeConfig("{\n"
                 + "  \"local\": {\n"
                 + "    \"sophisticatedbackpacks\": 9,\n"
@@ -374,26 +376,22 @@ public final class DevInventoryMergeApiCheck {
                 + "  }\n"
                 + "}\n");
         InventoryMergeApi.reloadConfig();
-        check(localBuiltinReg.priority() == 0 && localLowReg.priority() == 2
+        check(localBuiltinReg.priority() == 9 && localBuiltinReg.defaultPriority() == 0
+                        && localLowReg.priority() == 2 && localLowReg.defaultPriority() == 2
                         && localHighReg.priority() == 5
-                        && remoteBuiltinReg.priority() == 0 && remoteLowReg.priority() == 1
+                        && remoteBuiltinReg.priority() == -1 && remoteBuiltinReg.defaultPriority() == 0
+                        && remoteLowReg.priority() == 1
                         && remoteHighReg.priority() == 4,
-                "priority: reloading the config applies edited priorities and normalizes built-ins back to 0");
-        check(InventoryMergeApi.localSources().equals(List.of(builtinLocal, localLow, localHigh))
+                "priority: reload applies player overrides including built-ins while API defaults stay unchanged");
+        check(InventoryMergeApi.localSources().equals(List.of(localLow, localHigh, builtinLocal))
                         && InventoryMergeApi.remoteSources().equals(List.of(builtinRemote, remoteLow, remoteHigh)),
-                "priority: edited config values reorder sources inside each mode");
+                "priority: edited player overrides reorder sources inside each mode");
         check(BorrowService.findBest(inventory, reference) == smallerHeart,
                 "priority: after reload the newly higher-priority local source wins (smaller number = higher)");
         check(InventoryMergeApi.remoteHand(player, reference) == remoteLowToken,
                 "priority: after reload the newly higher-priority remote source supplies the hand token");
-        try {
-            String normalized = Files.readString(configPath, StandardCharsets.UTF_8);
-            check(normalized.contains("\"sophisticatedbackpacks\": 0")
-                            && normalized.contains("\"me\": 0"),
-                    "priority: built-in priorities are written back as 0 in the JSON config");
-        } catch (IOException failure) {
-            check(false, "priority: could not read back normalized config (" + failure + ")");
-        }
+        check(localBuiltinReg.defaultPriority() == 0 && remoteBuiltinReg.defaultPriority() == 0,
+                "priority: built-in API defaults are still 0 after player overrides");
 
         localBuiltinReg.close();
         localHighReg.close();

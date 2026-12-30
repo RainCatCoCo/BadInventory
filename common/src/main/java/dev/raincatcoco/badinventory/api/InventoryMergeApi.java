@@ -12,12 +12,12 @@ import java.util.Objects;
 /**
  * Registry and query facade for the modular inventory-merge API.
  *
- * <p>Sources are split by mode so their capabilities cannot be confused: local sources are always
- * consulted first for live borrowing and flushing, remote sources are only asked for stock counts
- * and token-based hand supply. The tier order is fixed: vanilla inventory &gt; local sources &gt;
- * remote sources. Within a tier, sources are ordered by ascending priority (smaller number wins)
- * and then registration order for ties. Built-in sources use priority 0; all other sources must
- * use 1 or higher. Priorities can be adjusted in {@link InventoryMergeConfig}.</p>
+ * <p>Sources are split by mode so their capabilities cannot be confused. The three tier order is
+ * configurable by the player ({@code vanilla}, {@code local}, {@code remote}; defaults 0,1,2) and
+ * within a tier sources are ordered by the player's priority override, falling back to the
+ * immutable priority passed at registration (the API default; smaller wins), then registration
+ * order. Built-in source defaults use priority 0; other source defaults use 1 or higher.
+ * {@link InventoryMergeConfig} stores only player overrides.</p>
  *
  * <p>All methods are safe to call from either logical side. External mods register an
  * implementation during client/server setup and keep the returned {@link Registration} to remove
@@ -47,10 +47,18 @@ public final class InventoryMergeApi {
         /** Effective priority after applying the configured value. */
         int priority();
 
+        /** Immutable API-default priority; player overrides never modify this value. */
+        int defaultPriority();
+
         boolean isActive();
 
         @Override
         void close();
+    }
+
+    /** Read-only priority snapshot used by the client settings screen. */
+    public record SourcePriorityInfo(InventoryMergeMode mode, String id, int defaultPriority,
+                                     int priority, InventoryMergeSource source) {
     }
 
     private static final class Entry {
@@ -99,6 +107,13 @@ public final class InventoryMergeApi {
         public int priority() {
             synchronized (LOCK) {
                 return entry.priority;
+            }
+        }
+
+        @Override
+        public int defaultPriority() {
+            synchronized (LOCK) {
+                return entry.defaultPriority;
             }
         }
 
@@ -204,19 +219,12 @@ public final class InventoryMergeApi {
 
     private static int effectivePriority(InventoryMergeMode mode, String id, int defaultPriority) {
         if (isReservedBuiltin(mode, id)) {
-            InventoryMergeConfig.remember(mode, id, 0);
-            return 0;
+            defaultPriority = 0;
         }
         Integer configured = InventoryMergeConfig.configured(mode, id);
-        if (configured != null && configured >= 1) {
+        if (configured != null) {
             return configured;
         }
-        if (configured != null) {
-            dev.raincatcoco.badinventory.BadInventory.LOGGER.warn(
-                    "Inventory merge priority for {} {} is invalid ({}); using {}",
-                    mode, id, configured, defaultPriority);
-        }
-        InventoryMergeConfig.remember(mode, id, defaultPriority);
         return defaultPriority;
     }
 
@@ -262,20 +270,10 @@ public final class InventoryMergeApi {
 
     private static int resolvedForReload(InventoryMergeMode mode, Entry entry) {
         if (isReservedBuiltin(mode, entry.id)) {
-            InventoryMergeConfig.remember(mode, entry.id, 0);
-            return 0;
+            entry.priority = 0;
         }
         Integer configured = InventoryMergeConfig.configured(mode, entry.id);
-        if (configured == null || configured < 1) {
-            if (configured != null) {
-                dev.raincatcoco.badinventory.BadInventory.LOGGER.warn(
-                        "Inventory merge priority for {} {} is invalid ({}); using {}",
-                        mode, entry.id, configured, entry.defaultPriority);
-            }
-            InventoryMergeConfig.remember(mode, entry.id, entry.defaultPriority);
-            return entry.defaultPriority;
-        }
-        return configured;
+        return configured != null ? configured : entry.defaultPriority;
     }
 
     private static List<Entry> ordered(List<Entry> entries) {
@@ -321,6 +319,22 @@ public final class InventoryMergeApi {
         }
     }
 
+    /** Every registered source with its immutable API default and current player-effective priority. */
+    public static List<SourcePriorityInfo> sourcePriorities() {
+        synchronized (LOCK) {
+            List<SourcePriorityInfo> out = new ArrayList<>(LOCAL_SOURCES.size() + REMOTE_SOURCES.size());
+            for (Entry entry : ordered(LOCAL_SOURCES)) {
+                out.add(new SourcePriorityInfo(InventoryMergeMode.LOCAL, entry.id, entry.defaultPriority,
+                        entry.priority, entry.source));
+            }
+            for (Entry entry : ordered(REMOTE_SOURCES)) {
+                out.add(new SourcePriorityInfo(InventoryMergeMode.REMOTE, entry.id, entry.defaultPriority,
+                        entry.priority, entry.source));
+            }
+            return List.copyOf(out);
+        }
+    }
+
     /** Immutable snapshot of currently registered remote sources, in priority order. */
     public static List<RemoteInventorySource> remoteSources() {
         synchronized (LOCK) {
@@ -336,11 +350,16 @@ public final class InventoryMergeApi {
     public static List<InventoryMergeSource> sources() {
         synchronized (LOCK) {
             List<InventoryMergeSource> out = new ArrayList<>(LOCAL_SOURCES.size() + REMOTE_SOURCES.size());
-            for (Entry entry : ordered(LOCAL_SOURCES)) {
-                out.add(entry.source);
-            }
-            for (Entry entry : ordered(REMOTE_SOURCES)) {
-                out.add(entry.source);
+            for (String tier : tiersInOrder()) {
+                if (InventoryMergeConfig.TIER_LOCAL.equals(tier)) {
+                    for (Entry entry : ordered(LOCAL_SOURCES)) {
+                        out.add(entry.source);
+                    }
+                } else if (InventoryMergeConfig.TIER_REMOTE.equals(tier)) {
+                    for (Entry entry : ordered(REMOTE_SOURCES)) {
+                        out.add(entry.source);
+                    }
+                }
             }
             return List.copyOf(out);
         }
@@ -392,13 +411,40 @@ public final class InventoryMergeApi {
         return out == null ? List.of() : List.copyOf(out);
     }
 
-    /** Merged stock view: all applicable local stacks followed by all applicable remote stacks. */
+    /** Merged stock view in the player's current tier order. */
     public static List<ItemStack> stacks(Inventory inventory) {
         Objects.requireNonNull(inventory, "inventory");
         List<ItemStack> out = new ArrayList<>();
-        out.addAll(localStacks(inventory));
-        out.addAll(remoteStacks(inventory));
+        for (String tier : tiersInOrder()) {
+            if (InventoryMergeConfig.TIER_LOCAL.equals(tier)) {
+                out.addAll(localStacks(inventory));
+            } else if (InventoryMergeConfig.TIER_REMOTE.equals(tier)) {
+                out.addAll(remoteStacks(inventory));
+            }
+        }
         return out.isEmpty() ? List.of() : List.copyOf(out);
+    }
+
+    /** Tiers ordered by the player's tier priority, then the fixed default vanilla/local/remote tie-break. */
+    private static List<String> tiersInOrder() {
+        List<String> out = new ArrayList<>(InventoryMergeConfig.TIERS);
+        out.sort((a, b) -> {
+            int c = Integer.compare(InventoryMergeConfig.tierPriority(a), InventoryMergeConfig.tierPriority(b));
+            if (c != 0) {
+                return c;
+            }
+            return Integer.compare(tierDefault(a), tierDefault(b));
+        });
+        return out;
+    }
+
+    private static int tierDefault(String tier) {
+        return switch (tier) {
+            case InventoryMergeConfig.TIER_VANILLA -> InventoryMergeConfig.DEFAULT_VANILLA_TIER;
+            case InventoryMergeConfig.TIER_LOCAL -> InventoryMergeConfig.DEFAULT_LOCAL_TIER;
+            case InventoryMergeConfig.TIER_REMOTE -> InventoryMergeConfig.DEFAULT_REMOTE_TIER;
+            default -> Integer.MAX_VALUE;
+        };
     }
 
     /**

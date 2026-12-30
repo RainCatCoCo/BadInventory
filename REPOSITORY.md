@@ -58,13 +58,13 @@ libs/
 - 版本目录根下是成品 jar；`source/` 子目录下是 `-sources.jar` 源码包。两者分开存放。
 - **可安装的 Release 成品**是 `fabric/...` 与 `neoforge/...` 版本目录根下的 jar。`common` 的 jar 是内部共享产物，不能单独安装；`-sources.jar` 只是源码包，也不能安装。
 - `neoforge` 的 `<libs-version>` 是归档目录标签 `21.1.248-21.1.268`（对应支持的 NeoForge 范围），构建基线仍是 `neoforge_version=21.1.268`（见 `gradle.properties`）。
-- 从 `0.1.0beta` 起，非 dev 版本及其产物保留在仓库中：目前 `libs/` 包含 `0.1.0beta`、`0.1.1beta` 两个发布版本。
+- 从 `0.1.0beta` 起，非 dev 版本及其产物保留在仓库中：目前 `libs/` 包含 `0.1.0beta`、`0.1.1beta`、`0.1.2beta` 三个发布版本。
 - 本地构建 `gradle build` 直接写入 `libs/` 的当前版本目录；开发中版本不进入公开仓库。
 
 ## API 文档
 
 - 索引入口：[docs/api/README.md](docs/api/README.md)
-- 当前已发布的版本目录：`docs/api/0.1.0beta/`、`docs/api/0.1.1beta/`
+- 当前已发布的版本目录：`docs/api/0.1.0beta/`、`docs/api/0.1.1beta/`、`docs/api/0.1.2beta/`
 - 每个版本目录包含 `inventory-merge.md` 与 `radial.md`，发布后作为只读快照保留；API 变化时新增版本目录，不覆盖旧快照。
 - `docs/` 下仅公开 API 文档；设计记录、验证日志等内部开发文档不在公开仓库中。
 
